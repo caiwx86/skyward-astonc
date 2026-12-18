@@ -1,18 +1,18 @@
 ![Skyward Recovery](assets/hero.jpg)
 
-# Skyward for OnePlus Ace 5 Pro
+# Skyward for OnePlus Ace 3
 
 English | [简体中文](README.zh-CN.md)
 
-[![Latest release](https://img.shields.io/github/v/release/venti1112/skyward-hummer?label=release)](https://github.com/venti1112/skyward-hummer/releases)
-[![License](https://img.shields.io/github/license/venti1112/skyward-hummer)](LICENSE)
+[![Latest release](https://img.shields.io/github/v/release/caiwx86/skyward-astonc?label=release)](https://github.com/caiwx86/skyward-astonc/releases)
+[![License](https://img.shields.io/github/license/caiwx86/skyward-astonc)](LICENSE)
 
 [Skyward](https://github.com/kirklin/skyward) is an Android recovery written in
 Rust from scratch. This fork is an unofficial port of it to the **OnePlus
-Ace 5 Pro**, and it builds and publishes images for that phone alone.
+Ace 3**, and it builds and publishes images for that phone alone.
 
-> **Scope:** every image released here is packed for the OnePlus Ace 5 Pro
-> (codename `hummer`, model PKR110). Do not flash it on another phone; fastboot
+> **Scope:** every image released here is packed for the OnePlus Ace 3
+> (codename `astonc`, model PJE110). Do not flash it on another phone; fastboot
 > does not check the codename. Upstream Skyward supports a different set of
 > devices; use [the upstream repository](https://github.com/kirklin/skyward) for
 > those.
@@ -27,22 +27,22 @@ Ace 5 Pro**, and it builds and publishes images for that phone alone.
 
 | | |
 | --- | --- |
-| Model | OnePlus Ace 5 Pro (PKR110) |
-| Codename | `hummer` |
-| SoC | Snapdragon 8 Elite |
+| Model | OnePlus Ace 3 (PJE110) |
+| Codename | `astonc` |
+| SoC | Snapdragon 8 Gen 2 |
 | Display | 6.78-inch, 1264 × 2780, 560 dpi |
 | Slots | A/B |
-| Stock build | `PKR110_17.0.0.102(CN01)` |
+| Stock build | `PJE110_17.0.1.200(CN01)` |
 
 The image is built on the recovery partition from that stock build. OnePlus
 does not publish a full package at an address the packer can read, so the
-partition is kept in [`stock/hummer`](stock/hummer) and every build starts
+partition is kept in [`stock/astonc`](stock/astonc) and every build starts
 from there.
 
 ## Features
 
 Skyward upstream already provides a full recovery. This fork keeps those
-features and adds the Ace 5 Pro port and the features below.
+features and adds the Ace 3 port and the features below.
 
 ### From upstream Skyward
 
@@ -69,22 +69,22 @@ specific to this port:
 
 These are the changes this fork adds on top of upstream 0.6.1 (`fdabdfe`):
 
-- **OnePlus Ace 5 Pro support** (`hummer`, PKR110), with the device config and hardware bring-up described below.
+- **OnePlus Ace 3 support** (`astonc`, PJE110), with the device config and hardware bring-up described below.
 - **Virtual SD card support for the multi-system toolbox**: mounts the shared `rannki` partition the toolbox keeps in the phone's own storage (at `/rannkiSD` in recovery); packages/modules can be picked from the card, backups can be saved to it, and it is exposed as a second storage over MTP. No entries appear when the partition is absent.
 - **Root module management**: after /data is decrypted, turn Magisk, KernelSU and APatch modules on and off, mark them for removal, install one from a zip, or turn them all off when one keeps the system from starting. Module scripts find the programs they call.
 - **Pull-down control centre**: pull down from the status bar on any page for switches for Wi-Fi (naming the network it is joined to), file transfer (MTP) and the dark theme, and sliders for brightness and vibration strength; how far and how fast the pull was decides whether it stays open.
 - **Remembered Wi-Fi networks**: optionally keep a network's password in `/metadata/skyward/wifi`; the Wi-Fi page's **Connect at startup** switch (on by default) joins the strongest remembered network at the next start, only where a password is kept. Forgetting a network takes its saved password with it, and the Security section removes every remembered network.
 - **Kept screen lock**: the decrypt page opens on start, returns to the page it came from, and can keep the screen lock in `/metadata/skyward/unlock` for the next starts; the Security section removes it.
-- **This fork's releases**: the build and release workflow packs the image on the stock recovery in `stock/hummer`, publishes it here, and Skyward's updater looks for this fork's newest release.
+- **This fork's releases**: the build and release workflow packs the image on the stock recovery in `stock/astonc`, publishes it here, and Skyward's updater looks for this fork's newest release.
 
-### The Ace 5 Pro port
+### The Ace 3 port
 
 | Part | What this port does |
 | --- | --- |
 | Display | Sets the panel's normal maximum brightness from OPPO's `oplus,dsi-bl-normal-max-level` property, with the 1264 × 2780 panel and its rounded corners described in the device config. |
-| Touch | Loads `oplus_bsp_synaptics_tcm2` for the Synaptics S3910; the vendor's touch daemon is not needed. |
+| Touch | Loads `synaptics_tcm2` for the Synaptics S3910 behind OPPO's HBP touch driver (`synaptics,tcm-spi-hbp`); the vendor's touch daemon is not needed. |
 | Haptics | Loads `qcom-hv-haptics` from `vendor_dlkm` and reads the motor's period (5882 µs) from the device tree until calibration runs. |
-| Wi-Fi | Brings up Qualcomm Peach over PCIe (`qca_cld3_peach_v2` and `rfkill`), loads its firmware from the `modem` partition, and joins the remembered network at startup. |
+| Wi-Fi | Starts the ADSP and the modem (whose DMS service gives the WLAN MAC), loads the cnss2 stack and `qca_cld3_kiwi_v2` over PCIe, reads `wlan/WCNSS_qcom_cfg.ini` from persist, and joins the remembered network at startup. |
 | NFC / secure element | Loads `nxp-nci` and gives `/dev/nq-nci` to `nfc:nfc` with mode 0660, so the secure element service can register. |
 | Battery | Starts the ADSP after mounting `modem`; its PMIC GLINK services let OPPO's charger driver register the gauge, so the pages show the battery's level and temperature, in recovery and fastbootd. |
 | Keys and calibration | Mounts `persist`, where the secure world keeps key-service files, the WLAN MAC address and fingerprint calibration. |
@@ -93,17 +93,18 @@ These are the changes this fork adds on top of upstream 0.6.1 (`fdabdfe`):
 | System info | Reads OPPO's build ID from the root of its partition, where init reads it, so the About page shows the installed system's version. |
 | Backup and wipe | Backs up OPPO's baseband/EFS partitions (`modemst1`, `modemst2`, `fsg`, `fsc`, `persist`) and leaves the secure-world folders in /data out; wipes OPPO's log folders. |
 
-The full device configuration is in [`devices/hummer.toml`](devices/hummer.toml).
+The full device configuration is in [`devices/astonc.toml`](devices/astonc.toml).
 
 ## Install
 
 Skyward needs an unlocked bootloader. The release is packed for
-`PKR110_17.0.0.102(CN01)`. Release zips are named
-`skyward-<version>-hummer-<stock>.zip`, where `<stock>` is the OnePlus build
-the image is packed on.
+`PJE110_17.0.1.200(CN01)`. Release zips are named
+`skyward-<version>-astonc-<stock>.zip`, where `<stock>` is the OnePlus build
+the image is packed on, with its parentheses written as underscores so the
+image name stays safe for flashers that hand paths to a shell.
 
 Download the newest zip and `SHA256SUMS` from
-[Releases](https://github.com/venti1112/skyward-hummer/releases), then check
+[Releases](https://github.com/caiwx86/skyward-astonc/releases), then check
 the download:
 
 ```sh
@@ -114,15 +115,15 @@ Unzip it and, with the phone in fastbootd mode, flash the image to both
 recovery slots:
 
 ```sh
-unzip skyward-*-hummer-*.zip
-fastboot flash recovery_a skyward-*-hummer-*.img
-fastboot flash recovery_b skyward-*-hummer-*.img
+unzip skyward-*-astonc-*.zip
+fastboot flash recovery_a skyward-*-astonc-*.img
+fastboot flash recovery_b skyward-*-astonc-*.img
 fastboot reboot recovery
 ```
 
 The globs above assume one release zip is in the directory. If you keep
-several, use the exact names from the release page; the image name contains
-parentheses, so quote it in the shell.
+several, use the exact names from the release page, and quote the path in the
+shell.
 
 When /data is encrypted, Skyward opens the decrypt page on first start. The
 password can be remembered; it is kept in `/metadata/skyward/unlock`, readable
@@ -191,25 +192,25 @@ RUSTFLAGS="-C target-feature=+crt-static" \
   -p skyward-system-init --target-dir target/system-init
 ```
 
-Unpack the stock recovery kept in `stock/hummer`, check it, and pack the
+Unpack the stock recovery kept in `stock/astonc`, check it, and pack the
 image:
 
 ```sh
-cd stock/hummer
+cd stock/astonc
 zstd -d -f recovery.img.zst -o recovery.img
 sha256sum --check recovery.img.sha256
 cd ../..
 
 mkdir -p out
 target/release/skyward-pack recovery \
-  --stock stock/hummer/recovery.img \
+  --stock stock/astonc/recovery.img \
   --binary target/aarch64-linux-android/release/skyward \
   --system-init target/system-init/aarch64-linux-android/release/system-init \
-  --config devices/hummer.toml \
+  --config devices/astonc.toml \
   --font resources/fonts/MiSansVF.ttf \
   --mono resources/fonts/KirkMono-Regular.ttf \
   --mono-license resources/fonts/KirkMono-OFL.txt \
-  --out out/skyward-hummer.img
+  --out out/skyward-astonc.img
 ```
 
 Tests and lints:
@@ -228,12 +229,14 @@ cargo run --release -p skyward-preview -- target/preview --lang en
 
 ### Releases
 
-`.github/workflows/hummer.yml` runs the checks and builds the Ace 5 Pro image
-on every push, then uploads the zip as an artifact. A tag `v*` whose name
-matches the workspace version publishes a release; a manual run with **Publish
-the image built as a release** ticked publishes the current version. Each
-release carries the zip and `SHA256SUMS`, and Skyward's updater looks for the
-newest release here.
+`.github/workflows/astonc.yml` runs the checks and builds the Ace 3 image
+on every push, then uploads the zip as an artifact. A push to `main` publishes
+it as a release by default: the tag is the workspace version (currently
+`v0.6.1`), moved to the commit built. A `v*` tag whose name matches the
+workspace version, and a manual run with **Publish the image built as a
+release** ticked (the default), publish the current version too. Each release
+carries the zip and `SHA256SUMS`, and Skyward's updater looks for the newest
+release here.
 
 ### Translations
 
@@ -244,9 +247,12 @@ different set of placeholders. Draw the pages in a language with
 
 ## Notes
 
+- File names use `_CN01` instead of `(CN01)`: Kernel Flasher passes the image
+  path to a shell unquoted, and the parentheses made it fail with `Index 0 out
+  of bounds for length 0` after the flash had started.
 - This is an unofficial port, not affiliated with OnePlus or the upstream
   Skyward project.
-- The image is packed for `PKR110_17.0.0.102(CN01)`. A different stock build
+- The image is packed for `PJE110_17.0.1.200(CN01)`. A different stock build
   may need a new port, or at least a new stock recovery partition.
 - Flashing a recovery can brick the phone. Back up
   anything important first.
@@ -255,8 +261,9 @@ different set of placeholders. Draw the pages in a language with
 
 Skyward is written by Kirk Lin and contributors:
 <https://github.com/kirklin/skyward>. The OnePlus Ace 5 Pro port, device
-configuration and release workflow live in this fork and were made by
-[venti1112](https://github.com/venti1112).
+configuration and release workflow were made by
+[venti1112](https://github.com/venti1112); the OnePlus Ace 3 adaption lives
+in this fork and was made by [caiwx86](https://github.com/caiwx86).
 
 ## License
 

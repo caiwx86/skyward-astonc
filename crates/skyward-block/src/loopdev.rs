@@ -65,6 +65,12 @@ mod android {
             .with_context(|| format!("open {}", path.display()))?;
         let mut config: Config = unsafe { std::mem::zeroed() };
         config.fd = backing.as_raw_fd() as u32;
+        // APEX payload images are EROFS in 4096-byte blocks; Android's own
+        // apexd configures its loop device with that block size.  With the
+        // loop block size left at the kernel's 512-byte default, mounting
+        // the vndk apex through this device failed with EIO on ColorOS 17
+        // (SM8550), so set the filesystem's block size here too.
+        config.block_size = 4096;
         config.info.offset = offset;
         config.info.size_limit = length;
         config.info.flags = READ_ONLY;

@@ -1157,6 +1157,41 @@ mod tests {
     }
 
     #[test]
+    fn astonc_is_the_ace_3_and_answers_to_its_build_names() {
+        let cfg = DeviceConfig::parse(include_str!("../../../devices/astonc.toml")).unwrap();
+        assert_eq!(cfg.device.codename, "astonc");
+        assert_eq!(cfg.device.names().collect::<Vec<_>>(), ["astonc", "OP5CF9L1", "ossi"], "the codename first, then the model code and the name its recovery's build gives it");
+        assert_eq!(names(include_str!("../../../devices/astonc.toml")).unwrap(), ["astonc", "OP5CF9L1", "ossi"]);
+        assert_eq!(cfg.device.model, "OnePlus Ace 3");
+        assert_eq!((cfg.display.width, cfg.display.height, cfg.display.density), (1264, 2780, 560));
+        assert_eq!(cfg.display.diagonal, Some(6.78));
+        assert_eq!(cfg.modules.load, ["synaptics_tcm2", "qcom-hv-haptics", "nxp-nci"], "the last brings the node the secure element service waits for");
+        assert_eq!((cfg.owners[0].user.as_str(), cfg.owners[0].group.as_str(), cfg.owners[0].mode), ("nfc", "nfc", 0o660));
+        assert_eq!(cfg.owners[0].paths, ["/dev/nq-nci"]);
+        assert_eq!(cfg.recovery.supervisor.as_deref(), Some("phoenix_recovery"));
+        assert_eq!(cfg.firmware.as_ref().map(|f| f.partition.as_str()), Some("modem"));
+        assert_eq!(cfg.firmware.as_ref().map(|f| f.remoteprocs.as_slice()), Some(&["adsp".to_string()][..]));
+        let wlan = cfg.wlan.expect("the Ace 3's WLAN is described");
+        assert_eq!(wlan.modules, ["cnss_prealloc", "cnss_utils", "cnss_plat_ipc_qmi_svc", "cnss_nl", "cnss2", "qca_cld3_kiwi_v2"]);
+        assert_eq!(wlan.firmware.len(), 1, "the driver asks for wlan/WCNSS_qcom_cfg.ini; its MAC comes from the modem's DMS service");
+        assert_eq!(wlan.firmware[0].name, "wlan/WCNSS_qcom_cfg.ini");
+        assert_eq!(wlan.firmware[0].path, "/mnt/vendor/persist/wlan/WCNSS_qcom_cfg.ini");
+        assert_eq!(wlan.writes, [Write { path: "/sys/kernel/cnss/fs_ready".into(), value: "1".into() }]);
+        assert_eq!(wlan.libraries, ["/system/lib64", "/vendor/lib64"]);
+        assert_eq!(wlan.probe, "http://connectivitycheck.gstatic.cn/generate_204");
+        assert!(wlan.warm_at_startup);
+        assert_eq!(cfg.services.iter().map(|s| s.path.as_str()).collect::<Vec<_>>(), ["/vendor/bin/sh"]);
+        assert_eq!(cfg.services[0].args, ["/vendor/bin/init.kernel.post_boot.sh"]);
+        assert!(cfg.services[0].oneshot);
+        let haptics = cfg.haptics.expect("the Ace 3 has a motor");
+        assert_eq!(haptics.resonance, "/sys/class/qcom-haptics/t_lra_us");
+        assert_eq!(haptics.resonance_unit, Resonance::Microseconds);
+        assert_eq!(cfg.backup.efs, ["modemst1", "modemst2", "fsg", "fsc", "persist"]);
+        assert!(cfg.wipe.logs.contains(&"/data/persist_log".to_string()));
+        assert_eq!(cfg.stock, None);
+    }
+
+    #[test]
     fn a_phones_own_recovery_is_named_plainly_or_not_at_all() {
         let with = |name: &str| DeviceConfig::parse(&format!("[device]\ncodename = \"x\"\n[recovery]\nsupervisor = \"{name}\"\n"));
         assert_eq!(with("phoenix_recovery").unwrap().recovery.supervisor.as_deref(), Some("phoenix_recovery"));

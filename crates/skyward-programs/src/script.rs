@@ -117,6 +117,11 @@ pub fn read(text: &str) -> Result<Script> {
                     option(program, &words).with_context(|| format!("line {number}, of the service {}", program.name))?;
                 }
                 Section::Action => script.actions.last_mut().expect("an on section has begun").commands.push(words),
+                // OPLUS ships bare vendor directive lines such as
+                // `_MODEM_MANAGER_REMOVE` before any section; skip them
+                // rather than failing every key service that reads the
+                // same script.
+                Section::None if first.starts_with('_') => continue,
                 Section::None => bail!("line {number}: {first} begins no section, and no section has begun"),
             },
         }
@@ -451,6 +456,14 @@ mod tests {
         assert_eq!(script.programs.len(), 1);
         assert_eq!((script.programs[0].name.as_str(), script.programs[0].user.as_deref()), ("a", Some("system")));
         assert!(read("service a /a\n/* never closed\n").is_err(), "a block left open");
+    }
+
+    #[test]
+    fn an_oplus_directive_where_no_section_has_begun_is_skipped() {
+        let script = read("_MODEM_MANAGER_REMOVE\nservice vendor.a /vendor/bin/a\n    user system\n").unwrap();
+        assert_eq!(script.programs.len(), 1);
+        assert_eq!(script.programs[0].name, "vendor.a");
+        assert_eq!(script.programs[0].user.as_deref(), Some("system"));
     }
 
     #[test]

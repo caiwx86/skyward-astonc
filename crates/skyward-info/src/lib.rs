@@ -316,8 +316,12 @@ pub fn collect_with(cfg: &DeviceConfig, battery: Option<Battery>) -> Result<Devi
     let system = SystemProps::current()?;
     Ok(DeviceInfo {
         // The system names the exact edition; the configured model covers a
-        // system whose partitions are not mounted.
-        model: system.get("ro.product.marketname").unwrap_or_else(|| cfg.device.model.clone()),
+        // system whose partitions are not mounted or whose market name is empty.
+        model: system
+            .get("ro.product.marketname")
+            .filter(|s| !s.is_empty())
+            .or_else(|| system.get("ro.vendor.oplus.market.enname").filter(|s| !s.is_empty()))
+            .unwrap_or_else(|| cfg.device.model.clone()),
         codename: cfg.device.codename.clone(),
         names: answers_to(cfg),
         soc: cfg.device.soc.clone(),
@@ -452,12 +456,20 @@ pub fn installed_props(slot: Slot) -> Result<HashMap<String, String>> {
         m.partition.strip_suffix(slot.suffix()).expect("mounted partitions carry the slot suffix").to_string()
     };
     let mut parts = skyward_vab::mounted_partitions(slot)?;
-    parts.sort_by_key(|m| PROP_ORDER.iter().position(|b| *b == base(m)).unwrap_or(PROP_ORDER.len()));
+    parts.sort_by_key(|m| {
+        let name = base(m);
+        if name == "my_manifest" {
+            PROP_ORDER.len() + 1
+        } else {
+            PROP_ORDER.iter().position(|b| *b == name).unwrap_or(PROP_ORDER.len())
+        }
+    });
     let mut props: HashMap<String, String> = skyward_sys::props(BOOT_PROPS).into_iter().collect();
     for m in &parts {
         let files: &[&str] = match base(m).as_str() {
             "system" => &["system/build.prop"],
             "vendor" => &["default.prop", "build.prop"],
+            "odm" => &["build.prop", "etc/build.prop"],
             // A partition keeps its properties at its root, where init reads
             // them, and some keep a copy under etc as well: OPPO's
             // my_manifest holds the phone's own build id at its root, and

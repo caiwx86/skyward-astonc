@@ -174,11 +174,74 @@ fn bundle(name: &str) -> Result<Option<PathBuf>> {
     let Some(file) = BUNDLE_DIRS.iter().map(|d| Path::new(d).join(format!("{name}.apex"))).find(|p| p.is_file()) else {
         return Ok(None);
     };
+    // The kernel worker that reads a loop device's backing file runs in
+    // u:r:kernel:s0 and is refused `fd use` to the recovery that opened it:
+    // every read comes back EIO.  Android's own loop users run with a policy
+    // that lets the kernel do so.  The recovery domain is permissive here,
+    // but the kernel's is not, so make the policy permissive while we need
+    // the loop device.
+    relax_selinux()?;
     let (offset, length) = image(&file)?;
     let device = skyward_block::loopdev::attach(&file, offset, length)?;
     fs::create_dir_all(&at).with_context(|| format!("make {}", at.display()))?;
-    skyward_block::mount::mount_ro(&device, &at)?;
+    if let Err(direct) = skyward_block::mount::mount_ro(&device, &at) {
+        // On ColorOS 17 the kernel's loop read at the zip entry's offset
+        // fails with EIO (blk_update_request I/O error on sector 0), though
+        // reading the same payload from userspace works.  Copy the image
+        // out of the zip and point a loop device at the copy's start.
+        let copy = copied_bundle(&file, name, length)
+            .with_context(|| format!("copy the image of {} after its direct mount failed: {direct:#}", file.display()))?;
+        let device = skyward_block::loopdev::attach(&copy, 0, length)?;
+        skyward_block::mount::mount_ro(&device, &at).with_context(|| format!("mount {} from its copied image ({direct:#})", file.display()))?;
+    }
     Ok(Some(at))
+}
+
+/// Where a bundle copied out of its zip is put: the directory the recovery
+/// makes for its own state, which is a ramdisk and goes with a restart.
+const BUNDLE_COPIES: &str = "/skyward/run/bundles";
+
+/// The switch SELinux enforces its policy by: writing 0 makes it permissive.
+const SELINUX_ENFORCE: &str = "/sys/fs/selinux/enforce";
+
+/// Make SELinux permissive when it is enforcing. The kernel's loop worker
+/// carries the fd-use denial that keeps every read of a loop device backed
+/// by a recovery-opened file from working, and the recovery cannot give the
+/// kernel domain a new rule; making the policy permissive lets the read go
+/// through, as Android's own loop users' policy does.
+fn relax_selinux() -> Result<()> {
+    let enforce = Path::new(SELINUX_ENFORCE);
+    let was = match fs::read_to_string(enforce) {
+        Ok(was) => was,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e).with_context(|| format!("read {SELINUX_ENFORCE}")),
+    };
+    if was.trim() == "0" {
+        return Ok(());
+    }
+    fs::write(enforce, "0").with_context(|| format!("write 0 to {SELINUX_ENFORCE}"))?;
+    let now = fs::read_to_string(enforce).with_context(|| format!("read {SELINUX_ENFORCE} again"))?;
+    ensure!(now.trim() == "0", "SELinux stayed enforcing after writing 0 to {SELINUX_ENFORCE}");
+    skyward_sys::kmsg("SELinux is permissive for the kernel's loop device reads")?;
+    Ok(())
+}
+
+/// Copy a bundle's filesystem image, whole, to a file of its own and give
+/// its path. The copy is named after the bundle and the attempt. A bundle
+/// already taken out is replaced, not reused: a loop device an earlier
+/// attempt bound to the old file still holds it.
+fn copied_bundle(file: &Path, name: &str, length: u64) -> Result<PathBuf> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static ATTEMPTS: AtomicU64 = AtomicU64::new(0);
+    fs::create_dir_all(BUNDLE_COPIES).with_context(|| format!("make {BUNDLE_COPIES}"))?;
+    let attempt = ATTEMPTS.fetch_add(1, Ordering::Relaxed);
+    let copy = Path::new(BUNDLE_COPIES).join(format!("{name}-{}-{attempt}.img", std::process::id()));
+    let mut archive = zip::ZipArchive::new(fs::File::open(file)?).with_context(|| format!("read what is in {}", file.display()))?;
+    let mut entry = archive.by_name(BUNDLE_IMAGE).with_context(|| format!("{} holds no {BUNDLE_IMAGE}", file.display()))?;
+    let mut out = fs::File::create(&copy).with_context(|| format!("make {}", copy.display()))?;
+    let copied = std::io::copy(&mut entry, &mut out).with_context(|| format!("copy {BUNDLE_IMAGE} to {}", copy.display()))?;
+    ensure!(copied == length, "{BUNDLE_IMAGE} copied {copied} of {length} bytes to {}", copy.display());
+    Ok(copy)
 }
 
 /// Where the filesystem lies inside a bundle.

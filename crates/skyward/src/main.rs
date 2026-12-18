@@ -575,6 +575,13 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
         let handed = hand_over(&cfg.owners)?;
         skyward_sys::kmsg(&format!("{handed} of the phone's own files handed to the accounts its init gives them"))?;
     }
+    // Bring the WLAN driver up before the USB gadget is configured, as the
+    // vendor's init does at post-fs-data: writing cnss's fs_ready with the
+    // USB gadget already active panics this kernel, and the rest of the
+    // bring-up (keys, services) must not hold the WLAN back either.
+    if let Some(wlan) = cfg.wlan.as_ref().filter(|w| w.warm_at_startup) {
+        wlan::warm(wlan, module_folders(cfg)?);
+    }
     // The programs that use the phone's keys are linked against libraries
     // the recovery's own folder does not hold, so these are in place before
     // any of them starts.
@@ -619,7 +626,13 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
         secure::publish_descriptions(&told)?;
         skyward_sys::kmsg(&format!("the service directory is told of {} of the phone's own services", told.len()))?;
     }
-    let libraries = secure::libraries()?;
+    let libraries = match secure::libraries() {
+        Ok(libraries) => libraries,
+        Err(e) => {
+            skyward_sys::kmsg(&format!("the vendor interface's libraries are not open: {e:#}"))?;
+            None
+        }
+    };
     if let Some(dir) = &libraries {
         skyward_sys::kmsg(&format!("the phone's own libraries are at {}", dir.display()))?;
     }
@@ -629,12 +642,6 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
         skyward_sys::kmsg(&format!("for the phone's keys: {}", line.replace("\n  ", ", ")))?;
     }
     keys::start(&steps, &module_folders(cfg)?)?;
-    // A phone whose chip takes its time to load its firmware has the driver
-    // brought up now, on a thread of its own, so that the WLAN page finds
-    // the interface there rather than waiting for it.
-    if let Some(wlan) = cfg.wlan.as_ref().filter(|w| w.warm_at_startup) {
-        wlan::warm(wlan, module_folders(cfg)?);
-    }
     agree_on_the_notes_key(&registering)
 }
 
@@ -882,9 +889,11 @@ fn adopt_installed_version(props: &std::collections::HashMap<String, String>) ->
 }
 
 /// The recovery service. Its own folder is made and its log kept there from
-/// the start. The settings kept are read next, for whether adb is on, and
-/// where it is adb comes up before anything else, so a failure later on
-/// can be inspected; file transfer joins the port once the screen starts.
+/// the start. The settings kept are read next, for whether adb is on; the
+/// port stays off while the phone's partitions and WLAN drivers are brought
+/// up (cnss's fs_ready cannot be written under an active USB gadget), and
+/// comes up with adb once prepare is done, so a failure there can still be
+/// inspected. File transfer joins the port once the screen starts.
 /// Then the boot request in misc is read. A request whose work
 /// goes on stays in misc until the work is done; any other is cleared at
 /// once, so that any reboot from here boots the system. Failures go to the
@@ -906,14 +915,14 @@ fn recovery() -> Result<()> {
         let kept = settings::read()?;
         #[cfg(target_os = "android")]
         skyward_sys::usb::set_adb(kept.adb());
+        #[cfg(target_os = "android")]
         let rest = skyward_sys::usb::resting();
-        // A recovery that ended with a function of its own in the port took
-        // the port with it; going through "none" takes that function off.
-        if skyward_sys::prop("sys.usb.state").is_some_and(|s| s != rest) {
+        // Keep the port off until prepare has warmed the WLAN: writing cnss's
+        // fs_ready with a USB gadget active panics this kernel. A recovery
+        // that ended with a function of its own in the port also left it
+        // there; going through "none" takes that function off.
+        if skyward_sys::prop("sys.usb.state").is_some_and(|s| s != "none") {
             skyward_sys::usb::set("none", std::time::Duration::from_secs(5))?;
-        }
-        if rest != "none" {
-            skyward_sys::set_prop("sys.usb.config", rest)?;
         }
         let misc = bcb::misc();
         let message = bcb::read(&misc)?;
@@ -1000,6 +1009,14 @@ fn recovery() -> Result<()> {
             } else {
                 programs.extend(prepare(&cfg, booted_slot()?)?);
             }
+            // The WLAN's driver is warmed during prepare (it writes cnss's
+            // fs_ready), and that has to happen before a USB gadget is
+            // configured: the vendor init writes it at post-fs-data for the
+            // same reason.  Bring the port up with adb now that prepare has
+            // finished, so a failure above is still inspectable.
+            if rest != "none" {
+                skyward_sys::set_prop("sys.usb.config", rest)?;
+            }
             let root = Path::new("/");
             ui::run(&cfg, &programs, &root.join(ramdisk::FONT), &root.join(ramdisk::MONO), kept, request, Screen::Home, None)
         }
@@ -1028,7 +1045,13 @@ fn prepare(cfg: &DeviceConfig, slot: skyward_vab::Slot) -> Result<Vec<skyward_co
             for m in &mounts.partitions {
                 skyward_sys::kmsg(&format!("mounted {} on {} ({})", m.partition, m.mount_point.display(), m.filesystem))?;
             }
-            let found = secure::libraries().and_then(|libraries| keys::found(slot, libraries.as_deref()));
+            let found = match secure::libraries() {
+                Ok(libraries) => keys::found(slot, libraries.as_deref()),
+                Err(e) => {
+                    skyward_sys::kmsg(&format!("the vendor interface's libraries are not open: {e:#}"))?;
+                    keys::found(slot, None)
+                }
+            };
             let steps = found.as_ref().ok().and_then(|found| found.steps.as_deref().ok());
             let programs = steps.map(keys::programs).unwrap_or_default();
             // Without them the screen still shows and the keys still work,
