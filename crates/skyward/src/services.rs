@@ -505,14 +505,44 @@ pub fn pin(services: &[Service], mounted: &[Mounted]) -> Result<Vec<PathBuf>> {
             }
         }
     }
+    // The service directory lets init start the hardware services the
+    // installed system describes, and the WLAN worker starts the
+    // supplicant itself; those are not in `services`.  Their libraries
+    // under /odm hold that partition busy just as those this recovery
+    // starts do, so go by every process that is running.
+    let me = std::process::id();
+    for entry in fs::read_dir("/proc").context("read /proc")? {
+        let entry = entry.context("read a process directory")?;
+        let Some(pid) = entry.file_name().to_str().and_then(|name| name.parse::<u32>().ok()) else { continue };
+        if pid == me {
+            continue;
+        }
+        let Ok(process) = Process::new(pid as i32) else { continue };
+        if let Ok(maps) = process.maps() {
+            for map in maps {
+                if let MMapPath::Path(p) = map.pathname {
+                    files.insert(p);
+                }
+            }
+        }
+        if let Ok(fds) = process.fd() {
+            for fd in fds {
+                if let Ok(fd) = fd
+                    && let FDTarget::Path(p) = fd.target
+                {
+                    files.insert(p);
+                }
+            }
+        }
+    }
     let mut busy: Vec<PathBuf> = Vec::new();
     for file in files {
         let Some(m) = mounted.iter().find(|m| file.starts_with(&m.mount_point)) else { continue };
-        if !fs::metadata(&file).with_context(|| format!("stat {}", file.display()))?.is_file() {
-            continue;
+        let metadata = fs::metadata(&file).with_context(|| format!("stat {}", file.display()))?;
+        if metadata.is_file() {
+            lock(&file)?;
+            let _ = skyward_sys::kmsg(&format!("kept {} in memory", file.display()));
         }
-        lock(&file)?;
-        let _ = skyward_sys::kmsg(&format!("kept {} in memory", file.display()));
         if !busy.contains(&m.mount_point) {
             busy.push(m.mount_point.clone());
         }
