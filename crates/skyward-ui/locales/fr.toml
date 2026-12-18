@@ -769,6 +769,8 @@ verify_signatures = "Vérifier la signature des zip"
 verify_signatures_note = "Si cette option est activée, seuls les zip signés avec les clés officielles de ce téléphone s’installent."
 flash_skyward_again = "Reflasher Skyward"
 flash_skyward_again_note = "Si cette option est activée, Skyward est reflashé dans les partitions recovery qu’une mise à jour du système ou un zip flashable écrase."
+auto_kernel_su = "Patch KernelSU after a system update"
+auto_kernel_su_note = "When on, a successful system update is followed by the built-in KernelSU AnyKernel3 kernel, patching the slot that starts next."
 skip_device_check = "Ignorer la vérification du modèle"
 skip_device_check_note = "Activé, un paquet est installé sans vérifier qu’il est destiné à ce téléphone\u00A0; un paquet destiné à un autre téléphone peut empêcher celui-ci de démarrer."
 

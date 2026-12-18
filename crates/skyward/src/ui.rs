@@ -1399,6 +1399,9 @@ struct Pages<'a> {
     leave: Target,
     leave_at: Option<u64>,
     installer: Option<Installer>,
+    /// The bundled KernelSU zip is being installed after a system update
+    /// succeeded.
+    auto_kernel: bool,
     /// The install the system asked for, until the data partition it is in
     /// opens, or the user whose own files hold it unlocks them.
     pending: Option<Pending>,
@@ -1651,6 +1654,7 @@ impl<'a> Pages<'a> {
         let by_name = Path::new(skyward_block::BY_NAME);
         let both = |base: &str| -> Result<bool> { Ok(by_name.join(format!("{base}_a")).try_exists()? && by_name.join(format!("{base}_b")).try_exists()?) };
         app.state.recovery_partitions = both("recovery")?;
+        app.state.kernelsu_zip = Path::new("/").join(skyward_config::ramdisk::KERNEL_SU).is_file();
         app.state.dual_boot = app.state.recovery_partitions && both("boot")? && both("init_boot")?;
         // The second system's work; the systems are read at once, for the home
         // page to name the one that starts, once a switch cut off before is
@@ -1739,6 +1743,7 @@ impl<'a> Pages<'a> {
             leave_at: None,
             request,
             installer: None,
+            auto_kernel: false,
             pending: None,
             rescue_leaves: None,
             eraser: None,
@@ -2260,6 +2265,8 @@ impl Pages<'_> {
             let installed = matches!(ev, Told::Finished(Outcome::Installed { .. } | Outcome::Ran { .. }));
             let wipe_after = matches!(ev, Told::Finished(Outcome::Installed { wipe: true, .. }));
             let script_cache = matches!(ev, Told::Finished(Outcome::Ran { wipe_cache: true, .. }));
+            let script_ev = matches!(ev, Told::Script);
+            let installed_no_wipe = matches!(&ev, Told::Finished(Outcome::Installed { wipe: false, .. }));
             // A second system installed is read for the pages to show.
             if matches!(ev, Told::Done(Outcome::SystemInstalled { .. }) | Told::Finished(Outcome::SystemInstalled { .. })) {
                 self.systems_worker.as_mut().context("a second system went in on a phone that cannot hold one")?.send(systems::Task::Read);
@@ -2282,7 +2289,11 @@ impl Pages<'_> {
                 _ => {}
             }
             self.app.install(ev, now);
+            if self.auto_kernel && script_ev {
+                self.installer.as_ref().context("a script to agree to")?.install();
+            }
             if finished {
+                self.auto_kernel = false;
                 self.installer = None;
                 self.sideloading = false;
                 // A sideload or an update the system asked for is done
@@ -2321,8 +2332,28 @@ impl Pages<'_> {
                     }
                     power(target)?;
                 }
+                if installed_no_wipe
+                    && self.app.state.auto_kernelsu
+                    && self.app.state.kernelsu_zip
+                    && self.eraser.is_none()
+                {
+                    self.auto_kernelsu()?;
+                }
             }
         }
+        Ok(())
+    }
+
+    /// An official update is installed: when the install page's KernelSU
+    /// switch is on, flash the bundled AnyKernel3 zip for the slot that
+    /// starts next before this recovery leaves.
+    fn auto_kernelsu(&mut self) -> Result<()> {
+        self.leave_at = None;
+        let path = Path::new("/").join(skyward_config::ramdisk::KERNEL_SU);
+        let options = Options { signed: false, ..install_options(&self.app, &self.info.names) };
+        self.auto_kernel = true;
+        self.installer = Some(Installer::auto_kernel(path, detach(self.programs.to_vec()), options)?);
+        let _ = skyward_sys::kmsg("install: the installed system is patched with the bundled KernelSU kernel");
         Ok(())
     }
 

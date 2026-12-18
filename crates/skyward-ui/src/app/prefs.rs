@@ -51,6 +51,9 @@ pub enum Switch {
     /// Write Skyward back into the recovery partitions an install writes
     /// over.
     KeepRecovery,
+    /// Patch the new slot with the built-in KernelSU kernel after a system
+    /// update succeeds.
+    AutoKernelSu,
     Wlan,
     /// Show the password typed rather than a dot for each character.
     ShowPassword,

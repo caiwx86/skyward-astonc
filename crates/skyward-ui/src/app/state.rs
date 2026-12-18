@@ -101,6 +101,12 @@ pub struct State {
     /// Skyward goes back into the recovery partitions an install writes
     /// over.
     pub keep_recovery: bool,
+    /// After a system update succeeds, flash the built-in KernelSU
+    /// AnyKernel3 zip for the slot that starts next.
+    pub auto_kernelsu: bool,
+    /// The recovery carries an AnyKernel3 zip that the install page can
+    /// flash after a system update.
+    pub kernelsu_zip: bool,
     /// How Skyward went back into the recovery partitions the install
     /// wrote over, where it did.
     pub reflash: Option<Reflash>,
@@ -333,6 +339,8 @@ impl Default for State {
             skip_device_check: false,
             recovery_partitions: false,
             keep_recovery: true,
+            auto_kernelsu: false,
+            kernelsu_zip: false,
             reflash: None,
             mounts: Ok(Vec::new()),
             mount_failure: None,

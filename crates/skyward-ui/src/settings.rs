@@ -79,6 +79,9 @@ pub struct Install {
     pub keep_recovery: bool,
     /// A package is installed without being checked to be for this phone.
     pub skip_device_check: bool,
+    /// After a system update succeeds, flash the built-in KernelSU
+    /// AnyKernel3 zip for the slot that starts next.
+    pub auto_kernelsu: bool,
 }
 
 /// What a backup takes and where it goes.
@@ -151,6 +154,7 @@ impl Settings {
                 check_signature: state.check_signature,
                 keep_recovery: state.keep_recovery,
                 skip_device_check: state.skip_device_check,
+                auto_kernelsu: state.auto_kernelsu,
             },
             backup: Backup {
                 parts: names(&state.backup, &PARTS),
@@ -219,6 +223,7 @@ impl Settings {
         state.check_signature = self.install.check_signature;
         state.keep_recovery = self.install.keep_recovery;
         state.skip_device_check = self.install.skip_device_check;
+        state.auto_kernelsu = self.install.auto_kernelsu;
         state.backup = picked(&self.backup.parts, &PARTS);
         match self.backup.to.as_str() {
             STORAGE => state.backup_to = Place::Storage,

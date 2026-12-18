@@ -15,6 +15,9 @@ pub mod ramdisk {
     /// The monospaced typeface's licence, which travels with every copy of
     /// it.
     pub const MONO_LICENSE: &str = "skyward/KirkMono-OFL.txt";
+    /// The AnyKernel3 zip the install page can flash after a system update,
+    /// with KernelSU built into the kernel.
+    pub const KERNEL_SU: &str = "skyward/AnyKernel3.zip";
     /// The recovery service binary init starts.
     pub const RECOVERY: &str = "system/bin/recovery";
     /// The first program of a system installed beside the installed one,

@@ -101,6 +101,7 @@ impl App {
                     Switch::Signature => &mut self.state.check_signature,
                     Switch::SkipDeviceCheck => &mut self.state.skip_device_check,
                     Switch::KeepRecovery => &mut self.state.keep_recovery,
+                    Switch::AutoKernelSu => &mut self.state.auto_kernelsu,
                     Switch::ShowPassword => &mut self.state.show_password,
                     Switch::KeepBackups => &mut self.state.keep_backups,
                     Switch::KeepSystems => &mut self.state.keep_systems,

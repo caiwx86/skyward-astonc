@@ -82,6 +82,13 @@ impl Installer {
         Installer::spawn(Origin::File, detach, options, move |ctx| run_file(ctx, &path))
     }
 
+    /// Install the built-in KernelSU zip after a system update succeeded,
+    /// with no one at the screen to agree to it. Its script is told to pick
+    /// the inactive slot, which the update made the one that starts next.
+    pub fn auto_kernel(path: PathBuf, detach: Detach, options: Options) -> Result<Installer> {
+        Installer::spawn(Origin::AutoKernel, detach, options, move |ctx| run_file(ctx, &path))
+    }
+
     /// Install the package the system asked for, from a thread of its own,
     /// with no one at the screen to agree to it: an update package or a zip
     /// with an install script, as Android's own recovery installs one.
@@ -178,6 +185,11 @@ enum Origin {
     /// on the phone to be installed; `retry` when the install started
     /// before and a restart cut it off.
     Asked { retry: bool },
+    /// The built-in KernelSU zip the install page runs on its own after a
+    /// system update succeeded. The other slot now starts next, while this
+    /// recovery still runs from the old one: the install script picks the
+    /// inactive slot.
+    AutoKernel,
 }
 
 struct Context {
@@ -418,7 +430,7 @@ fn conclude(done: Done, served: Result<Option<Fault>>, origin: Origin) -> Outcom
         (_, Err(e)) => failed(e.context("serve the package")),
         (_, Ok(Some(Fault::Transfer(why)))) => Outcome::Failed(match origin {
             Origin::Computer => Failure::Disconnected,
-            Origin::File | Origin::Asked { .. } => Failure::Unreadable(why),
+            Origin::File | Origin::Asked { .. } | Origin::AutoKernel => Failure::Unreadable(why),
         }),
         (_, Ok(Some(Fault::Changed(_)))) => Outcome::Failed(Failure::Changed),
         (Done::Engine(code), Ok(None)) => Outcome::Failed(Failure::Engine(code)),
@@ -517,7 +529,7 @@ fn waits(origin: Origin, wipe: bool) -> bool {
     match origin {
         Origin::File => true,
         Origin::Computer => wipe,
-        Origin::Asked { .. } => false,
+        Origin::Asked { .. } | Origin::AutoKernel => false,
     }
 }
 
@@ -526,7 +538,7 @@ fn waits(origin: Origin, wipe: bool) -> bool {
 /// Android's own recovery has it, the charge having been enough to start.
 fn short_of_charge(origin: Origin) -> Result<Option<Refusal>> {
     match origin {
-        Origin::Asked { retry: true } => Ok(None),
+        Origin::Asked { retry: true } | Origin::AutoKernel => Ok(None),
         _ => battery(),
     }
 }
@@ -958,7 +970,7 @@ fn run_script(ctx: &mut Context, size: u64) -> Result<Done> {
     }
     // A script may write over any partition, so whoever is at the screen
     // agrees to it first; the system agreed to what it asked for.
-    if !matches!(ctx.origin, Origin::Asked { .. }) {
+    if !matches!(ctx.origin, Origin::Asked { .. } | Origin::AutoKernel) {
         ctx.send(Event::Script);
         match ctx.commands.recv() {
             Ok(Command::Install) => {}
@@ -1073,6 +1085,12 @@ fn run_binary(ctx: &Context) -> Result<(i32, bool)> {
     let fd = requests_write.as_raw_fd();
     let mut command = std::process::Command::new(BINARY);
     command.args([API_VERSION, &fd.to_string(), fuse::PACKAGE]);
+    // After an update succeeds the other slot starts next, though this
+    // recovery still runs from the old one. AnyKernel3 reads the slot from
+    // the boot properties; this tells it to pick the inactive slot.
+    if ctx.origin == Origin::AutoKernel {
+        command.env("slot_select", "inactive");
+    }
     // A script started again after a restart cut it off is told so, as
     // Android's own recovery tells it, to pick up where it was.
     if ctx.origin == (Origin::Asked { retry: true }) {

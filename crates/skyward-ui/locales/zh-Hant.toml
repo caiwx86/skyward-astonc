@@ -757,6 +757,8 @@ verify_signatures = "驗證刷機包簽章"
 verify_signatures_note = "開啟後，僅安裝帶有本機官方簽章的刷機包。"
 flash_skyward_again = "自動重新刷入 Skyward"
 flash_skyward_again_note = "開啟後，安裝系統更新或刷機包時被覆寫的 recovery 分割區將重新刷入 Skyward。"
+auto_kernel_su = "安裝系統後自動打 KernelSU 補丁"
+auto_kernel_su_note = "開啟後，系統更新安裝成功時會自動刷入內建的 KernelSU AnyKernel3 核心，為即將啟動的新槽位打上補丁。"
 skip_device_check = "跳過機型校驗"
 skip_device_check_note = "開啟後不再核對安裝包與備份是否屬於本機，寫入其他機型的內容可能導致手機無法開機。"
 

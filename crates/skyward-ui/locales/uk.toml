@@ -775,6 +775,8 @@ verify_signatures = "Перевіряти підписи zip"
 verify_signatures_note = "Коли ввімкнено, встановлюються лише zip, підписані офіційними ключами цього телефона."
 flash_skyward_again = "Прошивати Skyward знову"
 flash_skyward_again_note = "Коли ввімкнено, Skyward повертається в розділи recovery, які перезаписує оновлення системи або zip для прошивання."
+auto_kernel_su = "Patch KernelSU after a system update"
+auto_kernel_su_note = "When on, a successful system update is followed by the built-in KernelSU AnyKernel3 kernel, patching the slot that starts next."
 skip_device_check = "Пропускати перевірку моделі"
 skip_device_check_note = "Якщо ввімкнено, пакет встановлюється без перевірки, що він призначений для цього телефона; пакет для іншого телефона може позбавити цей телефон можливості завантажитися."
 

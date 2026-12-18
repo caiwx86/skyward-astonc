@@ -870,6 +870,8 @@ verify_signatures = "Verify zip signatures"
 verify_signatures_note = "When on, only zips signed with this phone's official keys install."
 flash_skyward_again = "Flash Skyward again"
 flash_skyward_again_note = "When on, Skyward goes back into the recovery partitions a system update or flashable zip writes over."
+auto_kernel_su = "Patch KernelSU after a system update"
+auto_kernel_su_note = "When on, a successful system update is followed by the built-in KernelSU AnyKernel3 kernel, patching the slot that starts next."
 skip_device_check = "Skip the phone check"
 skip_device_check_note = "When on, a package goes in without being checked to be for this phone; one made for another phone may leave this one unable to start."
 

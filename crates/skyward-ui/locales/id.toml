@@ -757,6 +757,8 @@ verify_signatures = "Verifikasi tanda tangan zip"
 verify_signatures_note = "Jika aktif, hanya zip yang ditandatangani dengan kunci resmi ponsel ini yang diinstal."
 flash_skyward_again = "Flash ulang Skyward"
 flash_skyward_again_note = "Jika aktif, Skyward di-flash kembali ke partisi recovery yang ditimpa oleh update sistem atau zip flashable."
+auto_kernel_su = "Patch KernelSU after a system update"
+auto_kernel_su_note = "When on, a successful system update is followed by the built-in KernelSU AnyKernel3 kernel, patching the slot that starts next."
 skip_device_check = "Lewati pemeriksaan model"
 skip_device_check_note = "Saat aktif, paket dipasang tanpa memeriksa apakah untuk ponsel ini; paket untuk ponsel lain dapat membuat ponsel ini tidak bisa menyala."
 

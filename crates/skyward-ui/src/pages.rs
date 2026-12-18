@@ -995,6 +995,12 @@ pub fn install(cx: &Ctx) -> Frame {
         out.extend(hits(&options.rows, &[Action::Toggle(Switch::KeepRecovery)]));
         y = widgets::footnote(&mut c, t, f, options.bottom, l.pick(texts::install::FLASH_SKYWARD_AGAIN_NOTE));
     }
+    if cx.state.kernelsu_zip {
+        let row = Row::new(l.pick(texts::install::AUTO_KERNEL_SU)).trail(Trail::Switch(cx.state.auto_kernelsu));
+        let options = widgets::list(&mut c, t, f, y + t.m.card_gap, &[row]);
+        out.extend(hits(&options.rows, &[Action::Toggle(Switch::AutoKernelSu)]));
+        y = widgets::footnote(&mut c, t, f, options.bottom, l.pick(texts::install::AUTO_KERNEL_SU_NOTE));
+    }
     // A package that names another phone is refused, unless this is turned
     // on: the row says what that risks, and is tinted while it stands.
     let mut row = Row::new(l.pick(texts::install::SKIP_DEVICE_CHECK))

@@ -106,6 +106,7 @@ jobs:
             --system-init target/system-init/aarch64-linux-android/release/system-init \
             --config "devices/$DEVICE.toml" --font resources/fonts/MiSansVF.ttf \
             --mono resources/fonts/KirkMono-Regular.ttf --mono-license resources/fonts/KirkMono-OFL.txt \
+            --kernel-su resources/kernelsu/AnyKernel3.zip \
             --out "out/$name.img"
           echo "name=$name" >> "$GITHUB_OUTPUT"
       # The image is the whole partition, flashed as it is, and most of it
