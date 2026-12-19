@@ -119,7 +119,10 @@ fn session(mut reader: TcpStream, from: SocketAddr, gate: &Gate, stop: &AtomicBo
                 let (tx, writer, gate) = (tx.clone(), Arc::clone(&writer), gate_root(gate));
                 let _ = thread::Builder::new().name("skyward-adb-service".into()).spawn(move || {
                     let outcome = service_thread(&service, id, arg0, incoming, &tx, &writer, &gate);
-                    let _ = tx.send(Packet { command: CLSE, arg0, arg1: id, data: Vec::new() });
+                    // CLSE carries our own local id first and the host's
+                    // second, exactly as WRTE does; the host looks its
+                    // stream up by the second word.
+                    let _ = tx.send(Packet { command: CLSE, arg0: id, arg1: arg0, data: Vec::new() });
                     if let Err(e) = outcome {
                         note(&format!("adb service {service}: {e:#}"));
                     }
@@ -203,12 +206,28 @@ fn shell(command: &str, id: u32, local: u32, incoming: mpsc::Receiver<Vec<u8>>, 
         .context("start the shell")?;
     let mut stdin = child.stdin.take().context("the shell's input")?;
     let sender = tx.clone();
+    // The host keeps its side of the stream open until we send CLSE, so
+    // nothing closes `incoming` when the command finishes. Give the
+    // feeding thread its own stop signal instead of joining a channel
+    // that would otherwise never end: a finished shell must be able to
+    // reach CLSE while the host is still holding the stream open.
+    let (done_tx, done_rx) = mpsc::channel::<()>();
     let feeding = thread::Builder::new().name("skyward-adb-shell-in".into()).spawn(move || {
-        for bytes in incoming {
-            if stdin.write_all(&bytes).is_err() {
+        loop {
+            if done_rx.try_recv().is_ok() {
                 break;
             }
+            match incoming.recv_timeout(Duration::from_millis(50)) {
+                Ok(bytes) => {
+                    if stdin.write_all(&bytes).is_err() {
+                        break;
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
         }
+        drop(stdin);
     })?;
     let mut stdout = child.stdout.take().context("the shell's output")?;
     let mut buf = [0u8; MAX_DATA];
@@ -219,9 +238,10 @@ fn shell(command: &str, id: u32, local: u32, incoming: mpsc::Receiver<Vec<u8>>, 
         }
         wrte(&sender, id, local, buf[..n].to_vec())?;
     }
-    drop(sender);
+    let _ = done_tx.send(());
     let _ = feeding.join();
     let _ = child.wait();
+    drop(sender);
     Ok(())
 }
 

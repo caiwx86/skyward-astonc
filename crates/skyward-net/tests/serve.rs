@@ -144,6 +144,41 @@ fn a_computer_can_use_the_servers_with_the_words_the_pages_show() {
     assert!(String::from_utf8_lossy(&banner).starts_with("device::"));
     drop(adb);
 
+    // A whole adb conversation: a shell command must finish with a CLSE
+    // addressed to the host's own stream id, not hang with the shell's
+    // stdin still open. This is what `adb shell` waits for before it exits.
+    let mut host = TcpStream::connect(("127.0.0.1", ADB_PORT)).unwrap();
+    host.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let (_, _, _, _) = adb_read(&mut host); // the device's CNXN
+    const HOST_ID: u32 = 7;
+    adb_send(&mut host, 0x4e584e43, 0x01000000, 4096, b"host::test\0");
+    adb_send(&mut host, 0x4e45504f, HOST_ID, 0, b"shell:echo hi-from-adb\0");
+    let (cmd, device_id, peer, _) = adb_read(&mut host);
+    assert_eq!(cmd, 0x59414b4f, "the OPEN is answered with OKAY");
+    assert_eq!(peer, HOST_ID);
+    let mut out = Vec::new();
+    let closed: (u32, u32);
+    loop {
+        let (cmd, arg0, arg1, data) = adb_read(&mut host);
+        match cmd {
+            0x45545257 => {
+                assert_eq!(arg0, device_id);
+                assert_eq!(arg1, HOST_ID);
+                out.extend_from_slice(&data);
+                adb_send(&mut host, 0x59414b4f, HOST_ID, device_id, b"");
+            }
+            0x45534c43 => {
+                closed = (arg0, arg1);
+                break;
+            }
+            _ => panic!("unexpected adb packet {cmd:#x}"),
+        }
+    }
+    assert_eq!(String::from_utf8_lossy(&out).trim(), "hi-from-adb");
+    assert_eq!(closed, (device_id, HOST_ID), "CLSE names our stream and the host's stream in that order");
+    adb_send(&mut host, 0x45534c43, HOST_ID, device_id, b"");
+    drop(host);
+
     // The file page asks for the account before it shows anything, and
     // never puts the words the phone's screen shows on the network.
     let mut page = http_request("GET / HTTP/1.1\r\nHost: localhost", b"");
@@ -226,6 +261,31 @@ fn a_computer_can_use_the_servers_with_the_words_the_pages_show() {
 }
 
 /// One HTTP request with the account and the PIN a browser would send.
+fn adb_send(stream: &mut TcpStream, command: u32, arg0: u32, arg1: u32, data: &[u8]) {
+    let mut packet = Vec::with_capacity(24 + data.len());
+    packet.extend_from_slice(&command.to_le_bytes());
+    packet.extend_from_slice(&arg0.to_le_bytes());
+    packet.extend_from_slice(&arg1.to_le_bytes());
+    packet.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    packet.extend_from_slice(&0u32.to_le_bytes());
+    packet.extend_from_slice(&(command ^ 0xffff_ffff).to_le_bytes());
+    packet.extend_from_slice(data);
+    stream.write_all(&packet).unwrap();
+}
+
+/// The next packet an adb host reads: command, arg0, arg1, payload.
+fn adb_read(stream: &mut TcpStream) -> (u32, u32, u32, Vec<u8>) {
+    let mut head = [0u8; 24];
+    stream.read_exact(&mut head).unwrap();
+    let word = |at: usize| u32::from_le_bytes(head[at..at + 4].try_into().unwrap());
+    let length = word(12) as usize;
+    let mut data = vec![0u8; length];
+    if length > 0 {
+        stream.read_exact(&mut data).unwrap();
+    }
+    (word(0), word(4), word(8), data)
+}
+
 fn http_request(head: &str, body: &[u8]) -> Vec<u8> {
     let mut stream = TcpStream::connect(("127.0.0.1", HTTP_PORT)).unwrap();
     stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
