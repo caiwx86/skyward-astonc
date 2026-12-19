@@ -277,8 +277,14 @@ impl<'a> KeyMint<'a> {
                 // made. Renewing it gives a key for the firmware running
                 // now; the one on disk is left as it is, so nothing of the
                 // phone's own is changed by reading it here.
+                // upgradeKey only takes the key's own authorization
+                // parameters, which are already bound into the blob; the
+                // nonce and the GCM operation parameters are not accepted
+                // here and make the service refuse the renewal. Android's
+                // keystore2 renews a key with no parameters at all, and so
+                // does ephemeral_storage_key above.
                 let renewed = self
-                    .upgrade(key_blob, |call| Self::gcm_params(call, app_id, nonce))
+                    .upgrade(key_blob, |call| call.i32(0))
                     .context("renew the key for the firmware running now")?;
                 self.begin(&renewed, app_id, nonce, note)?
             }
