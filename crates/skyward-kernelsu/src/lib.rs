@@ -8,9 +8,10 @@
 //! tested against a temporary directory rather than a phone.
 
 use anyhow::{Context, Result, ensure};
-use skyward_bootimg::kernelsu;
+use flate2::read::GzDecoder;
+use skyward_bootimg::{BootImage, kernelsu};
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
@@ -26,12 +27,23 @@ pub const MANAGER_APK: &str = "manager.apk";
 /// runs after the package manager is up, so `cmd package` works here.
 const BOOT_SCRIPT: &str = "service.d/skyward-install-manager.sh";
 
+/// One kernel's loadable module, named by the KMI it was built for. The
+/// recovery carries a whole set of them so a phone that has taken an
+/// update to another kernel generation can still be patched.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Module<'a> {
+    /// The KMI, such as `android13-5.15`.
+    pub kmi: &'a str,
+    /// `kernelsu.ko` built for that KMI.
+    pub bytes: &'a [u8],
+}
+
 /// What is read from the recovery's ramdisk to patch one phone.
 pub struct Assets<'a> {
     /// `ksuinit`, the first program put in the ramdisk.
     pub init: &'a [u8],
-    /// `kernelsu.ko`, matching the system's KMI.
-    pub module: &'a [u8],
+    /// The modules for every KMI the recovery carries.
+    pub modules: &'a [Module<'a>],
     /// `ksud`, the daemon the module brings up at boot.
     pub daemon: &'a [u8],
     /// The manager's APK.
@@ -45,26 +57,30 @@ pub struct Applied {
     pub partition: PathBuf,
     /// The manager's APK path under `/data/adb`.
     pub manager: PathBuf,
+    /// The KMI whose module was put in the image.
+    pub kmi: String,
     /// Whether the image already carried the module before this patch.
     pub was_patched: bool,
 }
 
-/// Patch the `init_boot` partition named by `partition` and put the manager
-/// under `adb`. `partition` is the full path to the block device, such as
-/// `/dev/block/by-name/init_boot_b`; `adb` is `/data/adb` of the phone's data
-/// partition, which must already be open and decrypted.
+/// Patch the `init_boot` partition named by `partition` with the module
+/// for `kmi` and put the manager under `adb`. `partition` is the full path
+/// to the block device, such as `/dev/block/by-name/init_boot_b`; `adb` is
+/// `/data/adb` of the phone's data partition, which must already be open
+/// and decrypted.
 ///
 /// The image is read whole, patched in memory and written back in one go,
 /// zero-filled to the partition's length as a boot image is. The KernelSU
 /// daemon is written to `adb/ksud` so the module can bring it up at boot,
 /// the manager to `adb/manager.apk`, and a script under `adb/service.d` so
 /// the daemon installs the manager once Android's services have started.
-pub fn apply(partition: &Path, adb: &Path, assets: &Assets<'_>) -> Result<Applied> {
+pub fn apply(partition: &Path, adb: &Path, assets: &Assets<'_>, kmi: &str) -> Result<Applied> {
+    let module = module_for(kmi, assets.modules)?;
     let original = fs::read(partition).with_context(|| format!("read {}", partition.display()))?;
     let was_patched = kernelsu::is_patched(&original);
     let patch = kernelsu::Patch {
         init: assets.init,
-        module: assets.module,
+        module: module.bytes,
         config: &[],
         block_modules: "",
     };
@@ -94,7 +110,54 @@ pub fn apply(partition: &Path, adb: &Path, assets: &Assets<'_>) -> Result<Applie
 
     let manager = install_manager(adb, assets.daemon, assets.manager)?;
 
-    Ok(Applied { partition: partition.to_path_buf(), manager, was_patched })
+    Ok(Applied { partition: partition.to_path_buf(), manager, kmi: kmi.to_string(), was_patched })
+}
+
+/// The KMI the kernel in a `boot` partition's image was built for, where
+/// its banner is in the image. An uncompressed GKI kernel keeps the
+/// `Linux version ...` line verbatim; a gzip-compressed one is opened far
+/// enough to read it. A kernel compressed another way names no KMI here,
+/// and the caller falls back to the running kernel's version.
+pub fn kmi_from_boot(image: &[u8]) -> Option<String> {
+    let boot = BootImage::parse(image).ok()?;
+    banner_kmi(&boot.kernel)
+}
+
+/// The KMI a `Linux version ...` line names, such as `/proc/version`
+/// gives. The recovery's own kernel is the stock build's, so this is the
+/// version of the system the recovery was made on.
+pub fn kmi_from_version(version: &[u8]) -> Option<String> {
+    banner_kmi(version)
+}
+
+fn banner_kmi(bytes: &[u8]) -> Option<String> {
+    if let Some(kmi) = banner_in(bytes) {
+        return Some(kmi);
+    }
+    // A GKI kernel is often gzip-compressed. Read only the first part of
+    // it, where the version string sits: a whole kernel never has to be
+    // held in the recovery's memory to name its KMI.
+    if bytes.starts_with(&[0x1f, 0x8b]) {
+        let mut out = vec![0u8; 1 << 20];
+        let n = GzDecoder::new(bytes).read(&mut out).ok()?;
+        return banner_in(&out[..n]);
+    }
+    None
+}
+
+fn banner_in(bytes: &[u8]) -> Option<String> {
+    let needle = b"Linux version ";
+    let at = bytes.windows(needle.len()).position(|w| w == needle)?;
+    kernelsu::kmi_from_banner(&bytes[at..])
+}
+
+/// The module built for `kmi`, or a refusal that names every KMI the
+/// recovery carries so the screen can ask for one by hand.
+pub fn module_for<'a>(kmi: &str, modules: &'a [Module<'a>]) -> Result<&'a Module<'a>> {
+    modules.iter().find(|m| m.kmi == kmi).with_context(|| {
+        let carried = modules.iter().map(|m| m.kmi).collect::<Vec<_>>().join(", ");
+        format!("no KernelSU module for KMI {kmi}; this recovery carries: {carried}")
+    })
 }
 
 /// Put the KernelSU daemon and the manager APK under `adb`, and leave a
@@ -153,6 +216,10 @@ mod tests {
     use abootimg_oxide::{HeaderV3, OsVersionPatch};
 
     fn image() -> Vec<u8> {
+        boot_image(&[])
+    }
+
+    fn boot_image(kernel: &[u8]) -> Vec<u8> {
         let mut rd = Ramdisk { entries: Vec::new() };
         rd.add("init", 0o750, b"system init".to_vec()).unwrap();
         let header = HeaderV3 {
@@ -165,7 +232,11 @@ mod tests {
         let rd = lz4_legacy(&rd.archive().unwrap());
         let mut header = header;
         header.ramdisk_size = rd.len() as u32;
-        BootImage { header, kernel: Vec::new(), ramdisk: rd }.to_bytes().unwrap()
+        BootImage { header, kernel: kernel.to_vec(), ramdisk: rd }.to_bytes().unwrap()
+    }
+
+    fn modules() -> Vec<Module<'static>> {
+        vec![Module { kmi: "android13-5.15", bytes: b"module-5.15" }, Module { kmi: "android14-6.1", bytes: b"module-6.1" }]
     }
 
     #[test]
@@ -179,14 +250,19 @@ mod tests {
         stored.resize(partition_len, 0);
         fs::write(&part, &stored).unwrap();
 
-        let assets = Assets { init: b"ksuinit", module: b"module", daemon: b"DAEMON", manager: b"APK" };
-        let applied = apply(&part, &adb, &assets).unwrap();
+        let modules = modules();
+        let assets = Assets { init: b"ksuinit", modules: &modules, daemon: b"DAEMON", manager: b"APK" };
+        let applied = apply(&part, &adb, &assets, "android14-6.1").unwrap();
         assert!(!applied.was_patched);
         assert_eq!(applied.partition, part);
         assert_eq!(applied.manager, adb.join(MANAGER_APK));
+        assert_eq!(applied.kmi, "android14-6.1");
 
         let written = fs::read(&part).unwrap();
         assert!(kernelsu::is_patched(&written), "the partition now carries KernelSU");
+        let boot = BootImage::parse(&written).unwrap();
+        let rd = Ramdisk::decode(&boot.ramdisk).unwrap();
+        assert_eq!(rd.find("kernelsu.ko").unwrap().data, b"module-6.1", "the module for the asked KMI went in");
         assert_eq!(written.len(), partition_len, "the partition keeps its length");
         assert!(written[original.len()..].iter().all(|b| *b == 0), "the tail stays zeroed");
 
@@ -208,12 +284,48 @@ mod tests {
         let mut stored = image();
         stored.resize(stored.len() + 4096, 0);
         fs::write(&part, &stored).unwrap();
-        let assets = Assets { init: b"ksuinit", module: b"module", daemon: b"DAEMON", manager: b"APK" };
-        apply(&part, &adb, &assets).unwrap();
-        let second = apply(&part, &adb, &assets).unwrap();
+        let modules = modules();
+        let assets = Assets { init: b"ksuinit", modules: &modules, daemon: b"DAEMON", manager: b"APK" };
+        apply(&part, &adb, &assets, "android13-5.15").unwrap();
+        let second = apply(&part, &adb, &assets, "android13-5.15").unwrap();
         assert!(second.was_patched, "the second patch sees the first");
         let boot = BootImage::parse(&fs::read(&part).unwrap()).unwrap();
         let rd = Ramdisk::decode(&boot.ramdisk).unwrap();
         assert_eq!(rd.entries.iter().filter(|e| e.name == "init.real").count(), 1);
+    }
+
+    #[test]
+    fn a_kernel_version_picks_the_module_for_its_kmi() {
+        let banner = b"Linux version 5.15.197-android13-8-o-01222-g5db9a745ae6b (a@b)";
+        assert_eq!(kmi_from_version(banner).as_deref(), Some("android13-5.15"));
+        assert_eq!(kmi_from_boot(&boot_image(banner)).as_deref(), Some("android13-5.15"));
+        assert_eq!(kmi_from_boot(&image()), None, "an init_boot holds no kernel");
+        let modules = modules();
+        assert_eq!(module_for("android13-5.15", &modules).unwrap().bytes, b"module-5.15");
+        let why = module_for("android15-6.6", &modules).unwrap_err().to_string();
+        assert!(why.contains("android15-6.6") && why.contains("android14-6.1"), "the refusal names what is carried");
+    }
+
+    #[test]
+    fn a_compressed_kernel_still_names_its_kmi() {
+        use flate2::{Compression, write::GzEncoder};
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(b"Linux version 6.6.30-android15-4-gabcdef (a@b)\n").unwrap();
+        let kernel = encoder.finish().unwrap();
+        assert_eq!(kmi_from_boot(&boot_image(&kernel)).as_deref(), Some("android15-6.6"));
+    }
+
+    #[test]
+    fn an_unknown_kmi_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let part = dir.path().join("init_boot_b");
+        let adb = dir.path().join("adb");
+        let mut stored = image();
+        stored.resize(stored.len() + 4096, 0);
+        fs::write(&part, &stored).unwrap();
+        let modules = modules();
+        let assets = Assets { init: b"ksuinit", modules: &modules, daemon: b"DAEMON", manager: b"APK" };
+        assert!(apply(&part, &adb, &assets, "android15-6.6").is_err());
+        assert_eq!(fs::read(&part).unwrap(), stored, "the partition is untouched");
     }
 }

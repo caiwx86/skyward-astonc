@@ -578,7 +578,7 @@ fn describe(package: &Package) -> String {
 
 fn update_system<S>(ctx: &mut Context, mount: &Mount<S>, update: &Update) -> Result<Done> {
     let slot = skyward_vab::current_slot()?.context("not an A/B phone")?;
-    if let Err(refusal) = package::check(update, &phone(slot, &ctx.options.phone)?) {
+    if let Err(refusal) = package::check(update, &phone(slot, &ctx.options.phone, ctx.options.downgrade)?) {
         return Ok(Done::Decided(Outcome::Refused(refusal)));
     }
     if let Some(refusal) = short_of_charge(ctx.origin)? {
@@ -678,7 +678,7 @@ fn remount_metadata() -> Result<()> {
 
 /// The phone, and the system on it as its mounted partitions tell, checked
 /// against the names the screen says it answers to.
-fn phone(slot: Slot, against: &PhoneCheck) -> Result<Phone> {
+fn phone(slot: Slot, against: &PhoneCheck, downgrade: bool) -> Result<Phone> {
     let props = skyward_info::installed_props(slot)?;
     let installed = match (props.get("ro.build.date.utc"), props.get("ro.build.version.security_patch")) {
         (Some(time), Some(patch)) => Some(Build {
@@ -691,6 +691,7 @@ fn phone(slot: Slot, against: &PhoneCheck) -> Result<Phone> {
         against: against.clone(),
         serial: prop("ro.serialno").unwrap_or_default(),
         installed,
+        downgrade,
     })
 }
 

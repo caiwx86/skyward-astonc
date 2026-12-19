@@ -2632,6 +2632,7 @@ version = "0.6.1"
 dependencies = [
  "abootimg-oxide",
  "anyhow",
+ "flate2",
  "skyward-bootimg",
  "tempfile",
 ]

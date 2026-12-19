@@ -171,6 +171,10 @@ pub struct Phone {
     /// ro.serialno
     pub serial: String,
     pub installed: Option<Build>,
+    /// The screen let through a package older than the installed system.
+    /// An older system may not read the data the newer one left, so this
+    /// is off unless it is asked for, or the package erases that data.
+    pub downgrade: bool,
 }
 
 /// The installed system, from its build.prop files.
@@ -202,20 +206,22 @@ pub fn check(update: &Update, phone: &Phone) -> Result<(), Refusal> {
         return Err(Refusal::Incremental);
     }
     let Some(build) = &phone.installed else { return Ok(()) };
-    // A full package may install the version already there again; going
+    // A full package may install the version already there again. Going
     // back needs a package made for the build it leaves, an incremental
-    // one.
+    // one; the screen may still let a full one through, knowing what it
+    // risks, or the package itself may say the older build is allowed.
+    let allowed = phone.downgrade || m.get("spl-downgrade") == Some("yes") || m.get("ota-downgrade") == Some("yes") || update.wipes();
     let timestamp = m.get("post-timestamp").and_then(|t| t.parse().ok()).unwrap_or(0);
-    if timestamp < build.timestamp {
+    if timestamp < build.timestamp && !allowed {
         return Err(Refusal::Older { package: timestamp, installed: build.timestamp });
     }
     // Patch levels are yyyy-mm-dd, so they order as text. Data that is
     // erased before the older system starts is never read under it.
-    if let Some(patch) = m.get("post-security-patch-level") {
-        let allowed = m.get("spl-downgrade") == Some("yes") || m.get("ota-downgrade") == Some("yes") || update.wipes();
-        if patch < build.security_patch.as_str() && !allowed {
-            return Err(Refusal::OlderPatch { package: patch.to_string(), installed: build.security_patch.clone() });
-        }
+    if let Some(patch) = m.get("post-security-patch-level")
+        && patch < build.security_patch.as_str()
+        && !allowed
+    {
+        return Err(Refusal::OlderPatch { package: patch.to_string(), installed: build.security_patch.clone() });
     }
     Ok(())
 }
@@ -255,6 +261,7 @@ METADATA_SIZE=1024
             against: PhoneCheck::Named(vec!["ishtar".into()]),
             serial: "2674dc3e".into(),
             installed: Some(Build { timestamp: 1_778_243_655, security_patch: "2026-04-01".into() }),
+            downgrade: false,
         }
     }
 
@@ -336,6 +343,15 @@ METADATA_SIZE=1024
         );
         let allowed = format!("{}spl-downgrade=yes\n", METADATA_TEXT.replace("2026-06-01", "2026-03-01"));
         assert_eq!(check(&update_with(&allowed, PROPERTIES_TEXT), &phone()), Ok(()));
+    }
+
+    #[test]
+    fn the_screen_may_allow_an_older_package() {
+        let older = METADATA_TEXT.replace("1781000000", "1770000000").replace("2026-06-01", "2026-03-01");
+        let asked = Phone { downgrade: true, ..phone() };
+        assert_eq!(check(&update_with(&older, PROPERTIES_TEXT), &asked), Ok(()), "both the build and its patch are older");
+        let declared = format!("{older}ota-downgrade=yes\n");
+        assert_eq!(check(&update_with(&declared, PROPERTIES_TEXT), &phone()), Ok(()), "the package itself says it may go back");
     }
 
     #[test]

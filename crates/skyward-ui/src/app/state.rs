@@ -95,6 +95,9 @@ pub struct State {
     /// A package is installed without being checked to be for this phone,
     /// which the names the phone answers to would tell.
     pub skip_device_check: bool,
+    /// A package older than the installed system is let through, though
+    /// the older system may not read the data the newer one left.
+    pub allow_downgrade: bool,
     /// The phone keeps its recovery in a partition of each slot, which the
     /// install page then offers to keep Skyward in.
     pub recovery_partitions: bool,
@@ -107,6 +110,11 @@ pub struct State {
     /// The recovery carries the KernelSU LKM patch resources that the
     /// install page can use after a system update or by hand.
     pub kernelsu_zip: bool,
+    /// The KMIs whose modules this recovery carries, named as the page
+    /// lists them.
+    pub kernelsu_kmis: Vec<String>,
+    /// The KMI the page picked by hand; none leaves it to be detected.
+    pub kernelsu_kmi: Option<String>,
     /// How Skyward went back into the recovery partitions the install
     /// wrote over, where it did.
     pub reflash: Option<Reflash>,
@@ -337,10 +345,13 @@ impl Default for State {
             script_output: Vec::new(),
             check_signature: false,
             skip_device_check: false,
+            allow_downgrade: false,
             recovery_partitions: false,
             keep_recovery: true,
             auto_kernelsu: false,
             kernelsu_zip: false,
+            kernelsu_kmis: Vec::new(),
+            kernelsu_kmi: None,
             reflash: None,
             mounts: Ok(Vec::new()),
             mount_failure: None,

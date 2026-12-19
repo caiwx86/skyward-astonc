@@ -133,7 +133,7 @@ fn said(e: &anyhow::Error) -> String {
 fn disable(package_size: u64, phone: &PhoneCheck, tell: &mut dyn FnMut(Event)) -> Result<(), Stop> {
     let read = (|| -> Result<Wipe> {
         let bytes = bcb::wipe_package(&bcb::misc(), package_size)?;
-        let phone = Phone { against: phone.clone(), serial: prop("ro.serialno").unwrap_or_default(), installed: None };
+        let phone = Phone { against: phone.clone(), serial: prop("ro.serialno").unwrap_or_default(), installed: None, downgrade: false };
         package::read(bytes, &phone, &prop("ro.build.tags").unwrap_or_default())
     })();
     let partitions = match read {

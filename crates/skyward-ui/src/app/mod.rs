@@ -108,6 +108,9 @@ pub enum Screen {
     /// Mounting and unmounting the slot's partitions.
     Mount,
     Install,
+    /// The KernelSU page: which slot's init_boot to patch, and the kernel
+    /// version whose module to use.
+    KernelSu,
     /// A place's folders and the files in them that can be installed, to
     /// choose one.
     Choose(Place),
@@ -327,9 +330,12 @@ pub enum Action {
     Pattern,
     /// Start receiving a package over USB.
     Sideload,
-    /// Patch the slot that starts next with the bundled KernelSU LKM, by
-    /// hand, rather than after a system update.
-    PatchKernelSu,
+    /// Patch this slot's init_boot with the bundled KernelSU LKM, by hand,
+    /// rather than after a system update.
+    PatchKernelSu(Slot),
+    /// Pick the kernel version whose LKM is used, from `kernelsu_kmis`;
+    /// index 0 leaves it to be detected.
+    KernelSuKmi(usize),
     /// Send the image to one of the partitions it fits.
     FlashPartition(usize),
     /// Send the image to these slots.
@@ -567,8 +573,9 @@ pub enum Effect {
     Adb(bool),
     /// Start receiving a package over USB.
     Sideload,
-    /// Patch the slot that starts next with the bundled KernelSU LKM.
-    PatchKernelSu,
+    /// Patch this slot's init_boot with the bundled KernelSU LKM. `kmi` is
+    /// the kernel version whose module to use, or none to detect it.
+    PatchKernelSu { slot: Slot, kmi: Option<String> },
     /// Start installing the file at this path from the top of a place,
     /// telling how it goes as [`Effect::Sideload`] does.
     InstallFile(Place, String),

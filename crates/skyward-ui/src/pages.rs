@@ -73,6 +73,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::FactoryReset => reset(cx),
         Screen::Mount => mount(cx),
         Screen::Install => install(cx),
+        Screen::KernelSu => kernelsu(cx),
         Screen::Choose(place) => choose(cx, place),
         Screen::Installing => installing(cx),
         Screen::About => about(cx),
@@ -1004,7 +1005,7 @@ pub fn install(cx: &Ctx) -> Frame {
         // a system update. The same bundled LKM and manager are used.
         let manual = Row::new(l.pick(texts::install::PATCH_KERNELSU)).subtitle(l.pick(texts::install::PATCH_KERNELSU_NOTE));
         let manual_rows = widgets::list(&mut c, t, f, y + t.m.card_gap, &[manual]);
-        out.extend(hits(&manual_rows.rows, &[Action::PatchKernelSu]));
+        out.extend(hits(&manual_rows.rows, &[Action::Open(Screen::KernelSu)]));
         y = manual_rows.bottom;
     }
     // A package that names another phone is refused, unless this is turned
@@ -1017,8 +1018,51 @@ pub fn install(cx: &Ctx) -> Frame {
     }
     let unchecked = widgets::list(&mut c, t, f, y + t.m.card_gap, &[row]);
     out.extend(hits(&unchecked.rows, &[Action::Toggle(Switch::SkipDeviceCheck)]));
-    let y = unchecked.bottom;
-    Frame::new(t, fit(c, t, y), out, l.pick(texts::page::INSTALL), top)
+    // An older build leaves the data the newer one made unreadable unless
+    // it is erased, so the switch is tinted while it stands.
+    let mut older = Row::new(l.pick(texts::install::ALLOW_DOWNGRADE))
+        .subtitle(l.pick(texts::install::ALLOW_DOWNGRADE_NOTE))
+        .trail(Trail::Switch(cx.state.allow_downgrade));
+    if cx.state.allow_downgrade {
+        older = older.tint(t.pal.danger);
+    }
+    let downgrade = widgets::list(&mut c, t, f, unchecked.bottom + t.m.card_gap, &[older]);
+    out.extend(hits(&downgrade.rows, &[Action::Toggle(Switch::AllowDowngrade)]));
+    Frame::new(t, fit(c, t, downgrade.bottom), out, l.pick(texts::page::INSTALL), top)
+}
+
+/// The KernelSU page: which slot's init_boot to patch, and which kernel
+/// version's LKM to put in it. The version is detected by default; the
+/// list lets the user pick one for a system whose kernel says no KMI.
+pub fn kernelsu(cx: &Ctx) -> Frame {
+    let (t, f, s, i, l) = (cx.t, cx.f, cx.state, cx.info, cx.state.lang);
+    let mut c = page(cx);
+    let mut out = Vec::new();
+    let top = t.m.content_top;
+    let title = l.pick(texts::install::PATCH_KERNELSU);
+    let y = widgets::section_first(&mut c, t, f, top, l.pick(texts::install::KERNELSU_SLOTS));
+    let slots = [Slot::A, Slot::B];
+    let names: Vec<String> = slots.map(|slot| texts::slot::named(l, slot.letter())).to_vec();
+    let subs: Vec<String> = slots
+        .map(|slot| match i.slot {
+            Some(current) if current == slot => texts::flash::current_slot(l, slot.letter()),
+            Some(_) => texts::flash::other_slot(l, slot.letter()),
+            None => String::new(),
+        })
+        .to_vec();
+    let rows: Vec<Row> = (0..slots.len()).map(|k| Row::new(&names[k]).subtitle(&subs[k])).collect();
+    let list = widgets::list(&mut c, t, f, y, &rows);
+    out.extend(hits(&list.rows, &slots.map(Action::PatchKernelSu)));
+    let y = widgets::footnote(&mut c, t, f, list.bottom, l.pick(texts::install::KERNELSU_SLOT_NOTE));
+    let y = widgets::section(&mut c, t, f, y, l.pick(texts::install::KERNELSU_KMIS));
+    let mut kmis = vec![l.pick(texts::install::KERNELSU_AUTO_KMI).to_string()];
+    kmis.extend(s.kernelsu_kmis.iter().cloned());
+    let picked = s.kernelsu_kmi.as_ref().and_then(|kmi| s.kernelsu_kmis.iter().position(|k| k == kmi)).map_or(0, |k| k + 1);
+    let rows: Vec<Row> = kmis.iter().enumerate().map(|(k, name)| Row::new(name).trail(Trail::Check(k == picked))).collect();
+    let versions = widgets::list(&mut c, t, f, y, &rows);
+    out.extend(hits(&versions.rows, &(0..kmis.len()).map(Action::KernelSuKmi).collect::<Vec<_>>()));
+    let y = widgets::footnote(&mut c, t, f, versions.bottom, l.pick(texts::install::KERNELSU_KMI_NOTE));
+    Frame::new(t, fit(c, t, y), out, title, top)
 }
 
 /// What the phone is called where a page says a package is not for it:

@@ -9,6 +9,9 @@ workspace = true
 
 [dependencies]
 anyhow = { workspace = true }
+# A GKI boot image's kernel may be gzip-compressed; its version banner is
+# read to pick the module for that kernel.
+flate2 = "1.1.10"
 skyward-bootimg = { path = "../skyward-bootimg" }
 
 [dev-dependencies]

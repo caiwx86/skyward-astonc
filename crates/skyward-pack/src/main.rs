@@ -69,8 +69,10 @@ enum Cmd {
         #[arg(long)]
         mono_license: PathBuf,
         /// A folder holding KernelSU's LKM patch resources: `ksuinit`,
-        /// `kernelsu.ko`, `ksud` and `manager.apk`. The install page patches
-        /// a system's init_boot with them after a system update or by hand.
+        /// `ksud`, `manager.apk` and a `kmi/` folder with one `<KMI>.ko`
+        /// for each kernel the recovery can patch. The install page
+        /// patches a system's init_boot with them after a system update
+        /// or by hand.
         #[arg(long)]
         kernel_su: Option<PathBuf>,
         #[arg(long)]
@@ -167,15 +169,27 @@ fn main() -> Result<()> {
             rd.add(paths::MONO, 0o644, read(&mono)?)?;
             rd.add(paths::MONO_LICENSE, 0o644, read(&mono_license)?)?;
             if let Some(dir) = &kernel_su {
-                // KernelSU's LKM patch: the first program, the module that
-                // matches the phone's KMI, the daemon the module brings up,
-                // and the manager installed at first boot. Each is taken
-                // from the folder the caller names, so a build can carry
-                // the LKM for its kernel.
+                // KernelSU's LKM patch: the first program, the daemon the
+                // module brings up, and the manager installed at first
+                // boot. Under kmi/ sits one `<KMI>.ko` for every kernel
+                // generation the recovery can patch; the page picks the
+                // one the phone's boot kernel was built for.
                 rd.add(paths::KSU_INIT, 0o755, read(&dir.join("ksuinit"))?)?;
-                rd.add(paths::KSU_MODULE, 0o644, read(&dir.join("kernelsu.ko"))?)?;
                 rd.add(paths::KSU_DAEMON, 0o755, read(&dir.join("ksud"))?)?;
                 rd.add(paths::KSU_MANAGER, 0o644, read(&dir.join("manager.apk"))?)?;
+                let mut modules = std::fs::read_dir(dir.join("kmi"))
+                    .with_context(|| format!("read {}", dir.join("kmi").display()))?
+                    .map(|entry| entry.map(|e| e.path()))
+                    .collect::<std::io::Result<Vec<_>>>()?
+                    .into_iter()
+                    .filter(|path| path.extension().is_some_and(|ext| ext == "ko"))
+                    .collect::<Vec<_>>();
+                modules.sort();
+                ensure!(!modules.is_empty(), "{} holds no KernelSU module", dir.join("kmi").display());
+                for path in modules {
+                    let kmi = path.file_stem().context("a module has no name")?.to_string_lossy();
+                    rd.add(&format!("{}/{kmi}.ko", paths::KSU_MODULES), 0o644, read(&path)?)?;
+                }
             }
             // A stock ramdisk may run logd without any scheduling profiles,
             // and logd stops as soon as it cannot find the one it asks for.

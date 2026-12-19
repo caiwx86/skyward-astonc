@@ -92,6 +92,10 @@ pub struct Options {
     /// the names this phone answers to, or none where the screen asked for
     /// the check to be left out.
     pub phone: PhoneCheck,
+    /// Let a package older than the installed system through. Its data may
+    /// not be readable under the older system, so the install page asks
+    /// for this by hand.
+    pub downgrade: bool,
 }
 
 /// What the installer tells the screen, in the order it happens.

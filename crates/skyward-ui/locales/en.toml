@@ -875,12 +875,19 @@ flash_skyward_again_note = "When on, Skyward goes back into the recovery partiti
 auto_kernel_su = "Patch KernelSU after a system update"
 auto_kernel_su_note = "When on, a successful system update is followed by patching the next slot's init_boot with the built-in KernelSU LKM and installing its manager."
 patch_kernelsu = "Patch KernelSU now"
-patch_kernelsu_note = "Patch this phone's init_boot with the bundled KernelSU LKM and install its manager at first boot."
+patch_kernelsu_note = "Choose a slot and patch its init_boot with the bundled KernelSU LKM; the manager installs at first boot."
 kernelsu_patching = "Patching init_boot with KernelSU's LKM…"
 kernelsu_done = "KernelSU patch applied; the manager installs at first boot"
 kernelsu_failed = "KernelSU patch failed"
 skip_device_check = "Skip the phone check"
 skip_device_check_note = "When on, a package goes in without being checked to be for this phone; one made for another phone may leave this one unable to start."
+allow_downgrade = "Allow downgrades"
+allow_downgrade_note = "When on, a package built before the current system, or with an older security patch, is allowed. An older system may not read the data the newer one left; wipe it first if it does not start."
+kernelsu_slots = "Choose the slot"
+kernelsu_kmis = "Kernel version (KMI)"
+kernelsu_auto_kmi = "Detect automatically"
+kernelsu_slot_note = "Choose which slot's init_boot to patch, A or B. The KernelSU manager installs at first boot."
+kernelsu_kmi_note = "The matching module is picked from the slot's boot kernel by default, or set a kernel version by hand."
 
 # How installing from each source is named: on the install page, and as
 # the title of the page that installs.

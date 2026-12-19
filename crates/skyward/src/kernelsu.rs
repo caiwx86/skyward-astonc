@@ -2,8 +2,8 @@
 //! so reading the partition, unpacking its ramdisk, writing it back and
 //! laying the manager out never holds the UI's loop.
 
-use anyhow::{Context, Result};
-use skyward_kernelsu::Assets;
+use anyhow::{Context, Result, bail};
+use skyward_kernelsu::{Assets, Module};
 use skyward_sys::worker::Worker;
 use std::os::fd::RawFd;
 use std::path::{Path, PathBuf};
@@ -15,7 +15,9 @@ use std::sync::mpsc::{self, Sender};
 #[derive(Debug, Clone)]
 pub enum Task {
     /// Patch the `init_boot` of this slot and put the manager under `adb`.
-    Patch { slot: skyward_vab::Slot, adb: PathBuf },
+    /// `kmi` is the kernel version whose module to use, or none to read it
+    /// off the slot's boot kernel.
+    Patch { slot: skyward_vab::Slot, adb: PathBuf, kmi: Option<String> },
 }
 
 /// What the patcher tells the screen.
@@ -32,7 +34,8 @@ pub enum Event {
 /// Where the resources the recovery carries sit in its ramdisk.
 pub struct Resources {
     pub init: PathBuf,
-    pub module: PathBuf,
+    /// One `<KMI>.ko` per kernel generation, with its KMI.
+    pub modules: Vec<(String, PathBuf)>,
     pub daemon: PathBuf,
     pub manager: PathBuf,
 }
@@ -56,7 +59,7 @@ impl Patcher {
             while let Ok(task) = todo.recv() {
                 let _ = tell.tell(Event::Started);
                 let result = match task {
-                    Task::Patch { slot, adb } => patch(&by_name, &resources, slot, &adb),
+                    Task::Patch { slot, adb, kmi } => patch(&by_name, &resources, slot, &adb, kmi),
                 };
                 let event = match result {
                     Ok(applied) => Event::Done(applied),
@@ -94,16 +97,42 @@ impl Patcher {
     }
 }
 
-/// Read the carried resources and patch the slot's `init_boot`.
-fn patch(by_name: &Path, resources: &Resources, slot: skyward_vab::Slot, adb: &Path) -> Result<skyward_kernelsu::Applied> {
+/// Read the carried resources and patch the slot's `init_boot`. The KMI
+/// names which of the modules goes in; where none is asked for it is read
+/// off that slot's boot kernel, or the kernel this recovery runs on.
+fn patch(by_name: &Path, resources: &Resources, slot: skyward_vab::Slot, adb: &Path, asked: Option<String>) -> Result<skyward_kernelsu::Applied> {
     let read = |path: &Path| -> Result<Vec<u8>> { std::fs::read(path).with_context(|| format!("read {}", path.display())) };
-    let (init, module, daemon, manager) = (
-        read(&resources.init)?,
-        read(&resources.module)?,
-        read(&resources.daemon)?,
-        read(&resources.manager)?,
-    );
+    let (init, daemon, manager) = (read(&resources.init)?, read(&resources.daemon)?, read(&resources.manager)?);
+    let held = resources
+        .modules
+        .iter()
+        .map(|(kmi, path)| Ok((kmi.clone(), read(path)?)))
+        .collect::<Result<Vec<(String, Vec<u8>)>>>()?;
+    let modules: Vec<Module<'_>> = held.iter().map(|(kmi, bytes)| Module { kmi, bytes }).collect();
+    let kmi = match asked {
+        Some(kmi) => kmi,
+        None => detect_kmi(by_name, slot)?,
+    };
     let partition = by_name.join(format!("{}{}", skyward_kernelsu::INIT_BOOT, slot.suffix()));
-    let assets = Assets { init: &init, module: &module, daemon: &daemon, manager: &manager };
-    skyward_kernelsu::apply(&partition, adb, &assets)
+    let assets = Assets { init: &init, modules: &modules, daemon: &daemon, manager: &manager };
+    skyward_kernelsu::apply(&partition, adb, &assets, &kmi)
+}
+
+/// The KMI of the kernel that slot boots, read off its boot image's
+/// `Linux version` banner, gzip-compressed ones included. Where that
+/// says nothing, the recovery's own kernel version is the next best
+/// answer — it is the stock build's kernel the phone was made on.
+fn detect_kmi(by_name: &Path, slot: skyward_vab::Slot) -> Result<String> {
+    let boot = by_name.join(format!("boot{}", slot.suffix()));
+    if let Ok(image) = std::fs::read(&boot)
+        && let Some(kmi) = skyward_kernelsu::kmi_from_boot(&image)
+    {
+        return Ok(kmi);
+    }
+    if let Ok(version) = std::fs::read("/proc/version")
+        && let Some(kmi) = skyward_kernelsu::kmi_from_version(&version)
+    {
+        return Ok(kmi);
+    }
+    bail!("the kernel's KMI could not be read; choose a kernel version on the KernelSU page")
 }

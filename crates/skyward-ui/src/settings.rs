@@ -79,6 +79,8 @@ pub struct Install {
     pub keep_recovery: bool,
     /// A package is installed without being checked to be for this phone.
     pub skip_device_check: bool,
+    /// A package older than the installed system is let through.
+    pub allow_downgrade: bool,
     /// After a system update succeeds, patch the slot that starts next
     /// with the built-in KernelSU LKM.
     pub auto_kernelsu: bool,
@@ -154,6 +156,7 @@ impl Settings {
                 check_signature: state.check_signature,
                 keep_recovery: state.keep_recovery,
                 skip_device_check: state.skip_device_check,
+                allow_downgrade: state.allow_downgrade,
                 auto_kernelsu: state.auto_kernelsu,
             },
             backup: Backup {
@@ -223,6 +226,7 @@ impl Settings {
         state.check_signature = self.install.check_signature;
         state.keep_recovery = self.install.keep_recovery;
         state.skip_device_check = self.install.skip_device_check;
+        state.allow_downgrade = self.install.allow_downgrade;
         state.auto_kernelsu = self.install.auto_kernelsu;
         state.backup = picked(&self.backup.parts, &PARTS);
         match self.backup.to.as_str() {

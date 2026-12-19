@@ -11,7 +11,7 @@ pub(super) fn sidebar_section(screen: Screen, of_restore: bool) -> Option<Screen
         Screen::Slot => Some(Screen::Slot),
         Screen::Systems => Some(Screen::Systems),
         Screen::Wlan | Screen::WlanPassword | Screen::WlanNetwork | Screen::WlanAdd => Some(Screen::Wlan),
-        Screen::Install | Screen::Choose(_) | Screen::Installing => Some(Screen::Install),
+        Screen::Install | Screen::Choose(_) | Screen::Installing | Screen::KernelSu => Some(Screen::Install),
         Screen::Backup => Some(Screen::Backup),
         Screen::Modules | Screen::ModuleInstall => Some(Screen::Modules),
         Screen::BackupJob | Screen::BackupName => Some(if of_restore { Screen::Restore } else { Screen::Backup }),

@@ -112,7 +112,7 @@ mod tests {
     use crate::package::PhoneCheck;
 
     fn phone() -> Phone {
-        Phone { against: PhoneCheck::Named(vec!["ishtar".into()]), serial: "2674dc3e".into(), installed: None }
+        Phone { against: PhoneCheck::Named(vec!["ishtar".into()]), serial: "2674dc3e".into(), installed: None, downgrade: false }
     }
 
     fn metadata(lines: &[&str]) -> Metadata {

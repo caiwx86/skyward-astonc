@@ -100,6 +100,7 @@ impl App {
                     Switch::Verify => &mut self.state.verify,
                     Switch::Signature => &mut self.state.check_signature,
                     Switch::SkipDeviceCheck => &mut self.state.skip_device_check,
+                    Switch::AllowDowngrade => &mut self.state.allow_downgrade,
                     Switch::KeepRecovery => &mut self.state.keep_recovery,
                     Switch::AutoKernelSu => &mut self.state.auto_kernelsu,
                     Switch::ShowPassword => &mut self.state.show_password,
@@ -237,7 +238,14 @@ impl App {
                 }
                 _ => self.say(l.pick(INSTALL_UNFINISHED), now),
             },
-            Action::PatchKernelSu => return vec![Effect::PatchKernelSu],
+            Action::PatchKernelSu(slot) => return vec![Effect::PatchKernelSu { slot, kmi: self.state.kernelsu_kmi.clone() }],
+            Action::KernelSuKmi(k) => {
+                self.state.kernelsu_kmi = match k {
+                    0 => None,
+                    k => self.state.kernelsu_kmis.get(k - 1).cloned(),
+                };
+                self.refresh();
+            }
             Action::FlashPartition(k) => {
                 if let Install::Choosing(choice) = &mut self.state.install
                     && choice.partitions[k].fits

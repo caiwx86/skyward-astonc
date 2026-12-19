@@ -48,6 +48,9 @@ pub enum Switch {
     /// Install a package whatever phone it names, without checking that it
     /// is for this one.
     SkipDeviceCheck,
+    /// Let a package older than the installed system through; its data may
+    /// not be readable under the older system.
+    AllowDowngrade,
     /// Write Skyward back into the recovery partitions an install writes
     /// over.
     KeepRecovery,
