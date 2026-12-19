@@ -116,6 +116,23 @@ Skyward 检查的是**本分支**的 Releases，而不是上游的。连接 WLAN
 
 打开**自动重新刷入 Skyward** 后，系统更新或刷机包覆盖 recovery 分区时，Skyward 会把自己刷回去。
 
+### data 解密失败时
+
+KeyMint 检查 keyblob 中的四项版本绑定：`OS_VERSION`、`OS_PATCHLEVEL`、
+`VENDOR_PATCHLEVEL` 和 `BOOT_PATCHLEVEL`。前三项来自系统属性，可以由
+Skyward 从 keyblob 的明文 characteristics 采用；`BOOT_PATCHLEVEL` 是 bootloader
+从 vbmeta 的 `com.android.build.boot.security_patch` 传给 KeyMint 的，
+不能通过 `ro.vendor.boot_security_patch` 覆盖。
+
+若日志出现 `upgradeKey ... INVALID_ARGUMENT (-38)`，说明 key 的绑定版本高于
+当前槽实际给 KeyMint 的版本（不是参数结构错误）。检查当前槽的 vbmeta boot
+security patch：老系统槽的 2026-10-01 解不开绑定 2026-11-01 的 17 版 data key，
+必须启动匹配的 17 槽（vbmeta 为 2026-11-01）。
+
+若挂载 `vendor_dlkm_a` 报 `block count ... exceeds size of device`，说明该槽
+super 里的 vendor_dlkm 内容与文件系统大小不符。按对应原厂包的 vendor_dlkm
+镜像，按它的 LP extents 写回即可恢复；之后 data 解密可正常打开。
+
 ## 双系统
 
 Skyward 可以在手机自身分区中已装的 ColorOS 或第三方 ROM 旁边安装第二系统，并在首页的**双系统**中切换。第二系统的根文件系统是 data 分区中的一个文件，文件系统不能移动或删除它；两个系统的启动镜像中，没写进 boot 分区的那套保存在另一个这样的文件里。切换系统只改写一个槽位，也就是当前启动的这个槽位的 boot 和 init_boot 分区：把要启动的系统那套写进去，另一套先存回文件，槽位本身不因切换而改变。每一步都先记录在 `/metadata` 中，切换过程中断电的话，下次启动会完成这次切换。vendor_boot、dtbo、recovery、vbmeta、固件和 super 都保持不变。
