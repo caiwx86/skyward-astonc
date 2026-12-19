@@ -125,9 +125,30 @@ Skyward 从 keyblob 的明文 characteristics 采用；在本机实测，`BOOT_P
 若日志出现 `upgradeKey ... INVALID_ARGUMENT (-38)`，说明 key 的绑定版本高于
 当前槽实际给 KeyMint 的版本（不是参数结构错误）。检查当前槽的 boot 镜像头 os_version 月份：老 boot 头 2026-10 解不开绑定 2026-11-01 的 17 版 data key，必须启动匹配的 17 槽。不要在未重签 AVB 时改 boot 头，会让该槽校验失败黑屏。
 
-若挂载 `vendor_dlkm_a` 报 `block count ... exceeds size of device`，说明该槽
-super 里的 vendor_dlkm 内容与文件系统大小不符。按对应原厂包的 vendor_dlkm
-镜像，按它的 LP extents 写回即可恢复；之后 data 解密可正常打开。
+Skyward 启动时会自动比对：data key 的 `BOOT_PATCHLEVEL` 高于当前槽 boot 镜像头
+的月份、另一槽的 boot 头足够新且没有进行中的更新时，会把当前 Skyward recovery
+复制到另一槽的 recovery 分区（那里还没有 Skyward 时），把下一启动槽切到那一槽
+并重启进入 recovery，使 bootloader 给 KeyMint 正确的 `BOOT_PATCHLEVEL`；切换
+记录在 `/metadata/skyward/slot-to-start`，避免在两槽间来回切换。两槽都不够新
+时只在日志说明，不改动槽位；数据 key 读不到或更新未完成时同样不动槽位。
+
+解密链路已尽量做成不因旁支失败而中断：
+
+- keyblob 的版本绑定只读取存在的项（旧 KeyMint 可能只写了部分项，补丁可能是
+  `YYYYMM` 月份格式）；`adopt_installed_version` 会把系统属性（`release`、
+  `security_patch`、`vendor.build.security_patch` 等）按已装系统和 key 绑定的
+  较大值上报给 HAL，个别属性设置失败只记日志。
+- `begin`/`update`/`finish`/`GET_KEY_CHARACTERISTICS`/`CONVERT_STORAGE_KEY`/
+  `usable` 遇到 `KEY_REQUIRES_UPGRADE`（-62）或 `INVALID_ARGUMENT`（-38）时会
+  自动 `upgradeKey` 后重试一次，兼容只带回 ApplicationId、带 GCM 参数、带
+  PURPOSE 的 GCM 参数三种形式，以及返回空 blob 或 null blob 表示无需变更。
+- 恢复启动时固件加载、额外挂载、内核模块加载、文件交接、单个密钥服务程序
+  （qseecomd/ssgtzd、凭据服务、weaver、boot control 等）失败都只写入内核日志，
+  不再阻断 key 服务与 data 解密页；未挂载分区的脚本和描述被跳过，其余分区的
+  密钥服务照常启动。
+- 若挂载 `vendor_dlkm_a` 报 `block count ... exceeds size of device`，说明该槽
+  super 里的 vendor_dlkm 内容与文件系统大小不符。按对应原厂包的 vendor_dlkm
+  镜像，按它的 LP extents 写回即可恢复；之后 data 解密可正常打开。
 
 ## 双系统
 

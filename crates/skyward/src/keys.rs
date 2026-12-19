@@ -55,8 +55,16 @@ fn read(slot: skyward_vab::Slot, libraries: Option<&Path>) -> Result<Phone> {
     let mut partitions = Vec::new();
     for name in PARTITIONS {
         let named = format!("{name}{}", slot.suffix());
-        let partition = mounted.iter().find(|m| m.partition == named).with_context(|| format!("{named} is not mounted"))?;
-        partitions.push(Partition::mounted(name, &partition.mount_point));
+        match mounted.iter().find(|m| m.partition == named) {
+            Some(partition) => partitions.push(Partition::mounted(name, &partition.mount_point)),
+            // A partition that did not mount leaves its scripts and
+            // descriptions out; the key service may still be named by the
+            // ones that did, and must still start for the data partition
+            // to open.
+            None => {
+                let _ = skyward_sys::kmsg(&format!("{named} is not mounted; its scripts and descriptions are left out"));
+            }
+        }
     }
     Phone::read(partitions, properties, libraries)
 }
@@ -120,18 +128,43 @@ fn drive(driver: &Driver, modules: &[PathBuf]) -> Result<()> {
 /// own services have registered and before the weaver that reaches its
 /// secure element through it starts. Each program names every folder its
 /// libraries are looked for in.
+///
+/// One step that fails does not hold back the steps after it: the key
+/// service comes before the credential service, the weaver and the boot
+/// control, and has to start even where one of those cannot, so that the
+/// data partition still opens. What failed is written to the kernel log
+/// and given back once every step was tried.
 pub fn start(steps: &[Step], modules: &[PathBuf]) -> Result<()> {
+    let mut failed: Option<anyhow::Error> = None;
     for step in steps {
-        match step {
-            Step::Start(program) => crate::services::start(std::slice::from_ref(program.as_ref()), None)?,
-            Step::Drive(driver) => drive(driver, modules)?,
-            Step::ServeElements => {
-                let readers = skyward_omapi::start()?;
-                skyward_sys::kmsg(&format!("{} is served, with a reader for each of {} secure elements: {}", skyward_omapi::SERVICE, readers.len(), readers.join(", ")))?;
+        let done = match step {
+            Step::Start(program) => crate::services::start(std::slice::from_ref(program.as_ref()), None),
+            Step::Drive(driver) => drive(driver, modules),
+            Step::ServeElements => skyward_omapi::start().map(|readers| {
+                let _ = skyward_sys::kmsg(&format!(
+                    "{} is served, with a reader for each of {} secure elements: {}",
+                    skyward_omapi::SERVICE,
+                    readers.len(),
+                    readers.join(", ")
+                ));
+            }),
+        };
+        if let Err(e) = done {
+            let what = match step {
+                Step::Start(program) => program.service.path.clone(),
+                Step::Drive(driver) => format!("the driver {} of the secure element", driver.module),
+                Step::ServeElements => skyward_omapi::SERVICE.to_string(),
+            };
+            let _ = skyward_sys::kmsg(&format!("{what} did not come up: {e:#}"));
+            if failed.is_none() {
+                failed = Some(e);
             }
         }
     }
-    Ok(())
+    match failed {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
 }
 
 /// What `steps` are, a line each, as the `keys` command prints them.

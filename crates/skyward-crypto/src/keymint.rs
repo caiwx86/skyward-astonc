@@ -39,6 +39,14 @@ const KEY_REQUIRES_UPGRADE: i32 = -62;
 /// system, or, on some releases, operation parameters in upgradeKey.
 const INVALID_ARGUMENT: i32 = -38;
 
+/// Whether the key service turned a key down because it has to be renewed
+/// for the firmware's versions: it either needs renewing outright, or a
+/// release that checks versions in the parameters says the same with
+/// INVALID_ARGUMENT.
+fn needs_renewal(error: &anyhow::Error) -> bool {
+    matches!(status::refused_with(error), Some(code) if code == KEY_REQUIRES_UPGRADE || code == INVALID_ARGUMENT)
+}
+
 const PURPOSE_DECRYPT: i32 = 1;
 const TAG_PURPOSE: i32 = 536_870_913;
 const VALUE_KEY_PURPOSE: i32 = 7;
@@ -127,26 +135,40 @@ fn vouched(p: &mut Parcel, note: &Token) {
 /// authorization list. They are what `upgradeKey` compares with the HAL's
 /// current version values, so reading them tells what the system has to
 /// claim to use or upgrade a key the installed firmware is older than.
+/// A key written by an older KeyMint may carry only some of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BoundVersions {
-    pub os_version: u32,
-    pub os_patchlevel: u32,
-    pub vendor_patchlevel: u32,
-    pub boot_patchlevel: u32,
+    pub os_version: Option<u32>,
+    pub os_patchlevel: Option<u32>,
+    pub vendor_patchlevel: Option<u32>,
+    pub boot_patchlevel: Option<u32>,
 }
 
 /// Read the four version-binding authorization values out of an encrypted
 /// KeyMint keyblob. Its key material is encrypted but its characteristics
 /// are not; this reads only those, without asking the service, which after
 /// a downgrade refuses even to describe a key whose versions are newer
-/// than the firmware.
+/// than the firmware. `None` where the blob holds none of the four.
 pub fn bound_versions(blob: &[u8]) -> Option<BoundVersions> {
-    Some(BoundVersions {
-        os_version: bound_version(blob, TAG_OS_VERSION)?,
-        os_patchlevel: bound_version(blob, TAG_OS_PATCHLEVEL)?,
-        vendor_patchlevel: bound_version(blob, TAG_VENDOR_PATCHLEVEL)?,
-        boot_patchlevel: bound_version(blob, TAG_BOOT_PATCHLEVEL)?,
-    })
+    let bound = BoundVersions {
+        os_version: bound_version(blob, TAG_OS_VERSION),
+        os_patchlevel: bound_version(blob, TAG_OS_PATCHLEVEL),
+        vendor_patchlevel: bound_version(blob, TAG_VENDOR_PATCHLEVEL),
+        boot_patchlevel: bound_version(blob, TAG_BOOT_PATCHLEVEL),
+    };
+    let held = [bound.os_version, bound.os_patchlevel, bound.vendor_patchlevel, bound.boot_patchlevel];
+    held.iter().any(Option::is_some).then_some(bound)
+}
+
+/// KeyMint counts a patch level as YYYYMMDD. Older keys keep only the month
+/// as YYYYMM; take the first day of that month so both compare and print as
+/// the day KeyMint checks them against.
+pub fn patch_date_of(value: u32) -> u32 {
+    if value == 0 || value >= 10_000_000 {
+        value
+    } else {
+        value.saturating_mul(100).saturating_add(1)
+    }
 }
 
 /// The CBOR unsigned integer that follows `tag` as a map key in `blob`.
@@ -217,13 +239,15 @@ impl<'a> KeyMint<'a> {
     /// unwrap as it reads and writes.
     pub fn ephemeral_storage_key(&self, key: &[u8]) -> Result<Vec<u8>> {
         match self.convert(key) {
-            Err(e) if status::refused_with(&e) == Some(KEY_REQUIRES_UPGRADE) => {
+            Err(e) if needs_renewal(&e) => {
                 // As with a key that decrypts, the key is renewed for the
                 // firmware running now, as Android's keystore2 renews one
                 // for vold, and the one on disk is left as it is. A storage
-                // key is bound to nothing that has to be given again.
-                let renewed = self.upgrade(key, |call| call.i32(0)).context("renew the storage key for the firmware running now")?;
-                self.convert(&renewed)
+                // key is bound to nothing that has to be given again, and
+                // one already at the running versions is renewed to no
+                // blob at all, so the key as it is is the one to convert.
+                let renewed = self.renew(key, &[], None).context("renew the storage key for the firmware running now")?;
+                self.convert(&renewed).context("make the renewed storage key for this start")
             }
             converted => converted,
         }
@@ -241,6 +265,19 @@ impl<'a> KeyMint<'a> {
     /// What the key service says a key may be used for: each entry is a tag
     /// and the number or length that came with it.
     pub fn authorizations(&self, key_blob: &[u8], app_id: &[u8]) -> Result<Vec<(i32, i64)>> {
+        match self.authorizations_of(key_blob, app_id) {
+            Err(e) if needs_renewal(&e) => {
+                // A key whose version binding is newer than the firmware
+                // describes itself only once it has been renewed, as using
+                // it does; the renewed blob is not kept.
+                let renewed = self.renew(key_blob, app_id, None).context("renew the key to ask what it may be used for")?;
+                self.authorizations_of(&renewed, app_id)
+            }
+            answer => answer,
+        }
+    }
+
+    fn authorizations_of(&self, key_blob: &[u8], app_id: &[u8]) -> Result<Vec<(i32, i64)>> {
         let mut call = Parcel::call(DEVICE);
         call.blob(key_blob);
         call.blob(app_id);
@@ -276,51 +313,65 @@ impl<'a> KeyMint<'a> {
     /// something that looks like a key. A key guarded by a screen lock
     /// takes the note the secure world wrote when it was answered.
     pub fn gcm_decrypt(&self, key_blob: &[u8], app_id: &[u8], nonce: &[u8], body: &[u8], note: Option<&Token>) -> Result<Vec<u8>> {
-        let operation = match self.begin(key_blob, app_id, nonce, note) {
-            Ok(operation) => operation,
-            Err(e) if status::refused_with(&e) == Some(KEY_REQUIRES_UPGRADE) => {
-                // The phone's firmware has moved on since this key was
-                // made. Renewing it gives a key for the firmware running
-                // now; the one on disk is left as it is, so nothing of the
-                // phone's own is changed by reading it here.
-                //
-                // upgradeKey takes what the key was wrapped with that the
-                // blob does not carry itself: the application id, where
-                // one was named. Its own operation parameters (nonce,
-                // block mode, ...) are not accepted there, and ColorOS 16
-                // answers any it is not expecting with INVALID_ARGUMENT;
-                // leaving the application id out leaves the secure world
-                // deriving a different wrapping key for a key bound to one
-                // (the metadata encryption key is bound to its
-                // secdiscardable hash), and it cannot unwrap the blob at
-                // all (INVALID_KEY_BLOB).
-                // Most firmware takes only the application id; some take the
-                // operation's GCM parameters (without PURPOSE, as keystore2
-                // does); others expect the whole parameter list including
-                // PURPOSE. Try the next form only when the previous one says
-                // INVALID_ARGUMENT. If every form says so, a version binding is
-                // still above the firmware and that is reported below.
-                let mut attempt = self.upgrade(key_blob, |call| Self::upgrade_params(call, app_id));
-                if attempt.as_ref().is_err_and(|e| status::refused_with(e) == Some(INVALID_ARGUMENT)) {
-                    attempt = self.upgrade(key_blob, |call| Self::gcm_params(call, app_id, nonce));
+        let mut blob = key_blob.to_vec();
+        let mut renewed = false;
+        loop {
+            let operation = match self.begin(&blob, app_id, nonce, note) {
+                Ok(operation) => operation,
+                Err(e) if !renewed && needs_renewal(&e) => {
+                    blob = self.renew(&blob, app_id, Some(nonce)).with_context(|| format!("renew the key for the firmware running now ({e:#})"))?;
+                    renewed = true;
+                    continue;
                 }
-                if attempt.as_ref().is_err_and(|e| status::refused_with(e) == Some(INVALID_ARGUMENT)) {
-                    attempt = self.upgrade(key_blob, |call| Self::gcm_params_with_purpose(call, app_id, nonce));
+                Err(e) => return Err(e),
+            };
+            let opened = (|| -> Result<Vec<u8>> {
+                let mut out = self.update(&operation, body)?;
+                out.extend_from_slice(&self.finish(&operation)?);
+                Ok(out)
+            })();
+            match opened {
+                Ok(out) => return Ok(out),
+                Err(e) if !renewed && needs_renewal(&e) => {
+                    let _ = self.abort(&operation);
+                    blob = self.renew(&blob, app_id, Some(nonce)).with_context(|| format!("renew the key for the firmware running now ({e:#})"))?;
+                    renewed = true;
                 }
-                let renewed = attempt.context("renew the key for the firmware running now")?;
-                // A key already at the running firmware's versions has
-                // nothing to renew, and the service says so with no blob.
-                let renewed = match renewed.is_empty() {
-                    true => key_blob.to_vec(),
-                    false => renewed,
-                };
-                self.begin(&renewed, app_id, nonce, note)?
+                Err(e) => return Err(e),
             }
-            Err(e) => return Err(e),
+        }
+    }
+
+    /// A key renewed for the firmware running now, or the same key where
+    /// the service renewed it to nothing, as it does for one already bound
+    /// to the running versions.
+    ///
+    /// Most firmware takes only the application id the key was wrapped
+    /// with, where one was named; some take the operation's GCM parameters
+    /// without PURPOSE, as keystore2 sends them; others expect the whole
+    /// operation parameter list including PURPOSE. Each form is tried only
+    /// where the one before it was refused with INVALID_ARGUMENT. A version
+    /// binding still above the firmware refuses every form the same way, and
+    /// that error is what is reported.
+    fn renew(&self, key_blob: &[u8], app_id: &[u8], nonce: Option<&[u8]>) -> Result<Vec<u8>> {
+        let zero_nonce = [0u8; NONCE_BYTES];
+        let given = nonce.is_some();
+        let nonce = nonce.unwrap_or(&zero_nonce);
+        let mut attempt = match given || !app_id.is_empty() {
+            true => self.upgrade(key_blob, |call| Self::upgrade_params(call, app_id)),
+            false => self.upgrade(key_blob, |call| call.i32(0)),
         };
-        let mut out = self.update(&operation, body)?;
-        out.extend_from_slice(&self.finish(&operation)?);
-        Ok(out)
+        if attempt.as_ref().is_err_and(|e| status::refused_with(e) == Some(INVALID_ARGUMENT)) {
+            attempt = self.upgrade(key_blob, |call| Self::gcm_params(call, app_id, nonce));
+        }
+        if attempt.as_ref().is_err_and(|e| status::refused_with(e) == Some(INVALID_ARGUMENT)) {
+            attempt = self.upgrade(key_blob, |call| Self::gcm_params_with_purpose(call, app_id, nonce));
+        }
+        let renewed = attempt.context("renew the key")?;
+        Ok(match renewed.is_empty() {
+            true => key_blob.to_vec(),
+            false => renewed,
+        })
     }
 
     /// What `upgradeKey` takes: only the application id the key was
@@ -404,7 +455,10 @@ impl<'a> KeyMint<'a> {
 
     /// A key for the firmware running now, from one made under an older
     /// build. What it is bound to has to be given again, as `params` write
-    /// it, or the service cannot tell it is the right key.
+    /// it, or the service cannot tell it is the right key. The renewed key
+    /// comes back as `None` where some services write no blob at all (a
+    /// length of -1) for a key that needs no change, and as empty where
+    /// others write an empty one; both mean the key is used as it is.
     fn upgrade(&self, key_blob: &[u8], params: impl FnOnce(&mut Parcel)) -> Result<Vec<u8>> {
         let mut call = Parcel::call(DEVICE);
         call.blob(key_blob);
@@ -412,7 +466,7 @@ impl<'a> KeyMint<'a> {
         let reply = self.device.transact(UPGRADE_KEY, &call).context("renew the key")?;
         let mut read = reply.read();
         status::ok(&mut read).context("renew the key")?;
-        read.blob().context("read the renewed key")
+        Ok(read.opt_blob().context("read the renewed key")?.unwrap_or_default())
     }
 
     fn update(&self, operation: &Handle, input: &[u8]) -> Result<Vec<u8>> {
@@ -450,8 +504,15 @@ impl<'a> KeyMint<'a> {
     /// unwrap, as one made under another build or bound to something not
     /// given back to it is, apart from one that merely decrypts to nothing.
     pub fn usable(&self, key_blob: &[u8], app_id: &[u8]) -> Result<()> {
-        let operation = self.begin(key_blob, app_id, &[0; NONCE_BYTES], None)?;
-        self.abort(&operation)
+        match self.begin(key_blob, app_id, &[0; NONCE_BYTES], None) {
+            Ok(operation) => self.abort(&operation),
+            Err(e) if needs_renewal(&e) => {
+                let renewed = self.renew(key_blob, app_id, None).context("renew the key to see whether the key service will use it")?;
+                let operation = self.begin(&renewed, app_id, &[0; NONCE_BYTES], None)?;
+                self.abort(&operation)
+            }
+            Err(e) => Err(e),
+        }
     }
 }
 
@@ -506,7 +567,38 @@ mod tests {
         }
         assert_eq!(
             bound_versions(&blob),
-            Some(BoundVersions { os_version: 170_000, os_patchlevel: 202_609, vendor_patchlevel: 20260901, boot_patchlevel: 20260401 })
+            Some(BoundVersions {
+                os_version: Some(170_000),
+                os_patchlevel: Some(202_609),
+                vendor_patchlevel: Some(20260901),
+                boot_patchlevel: Some(20260401),
+            })
         );
+    }
+
+    #[test]
+    fn a_key_written_by_an_older_keymint_carries_the_bindings_it_has() {
+        let mut blob = Vec::new();
+        for (tag, value) in [(TAG_OS_VERSION, 160_000), (TAG_OS_PATCHLEVEL, 202_608)] {
+            blob.extend(cbor_uint(tag));
+            blob.extend(cbor_uint(value));
+        }
+        assert_eq!(
+            bound_versions(&blob),
+            Some(BoundVersions {
+                os_version: Some(160_000),
+                os_patchlevel: Some(202_608),
+                vendor_patchlevel: None,
+                boot_patchlevel: None,
+            })
+        );
+        assert_eq!(bound_versions(b"no authorizations here"), None);
+    }
+
+    #[test]
+    fn the_month_only_patch_levels_older_keys_keep_become_a_date() {
+        assert_eq!(patch_date_of(202_611), 20_261_101);
+        assert_eq!(patch_date_of(20_261_101), 20_261_101);
+        assert_eq!(patch_date_of(0), 0);
     }
 }

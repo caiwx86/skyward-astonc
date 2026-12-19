@@ -299,6 +299,9 @@ fn main() -> Result<()> {
             for d in &mounts.damaged {
                 println!("damaged: {d}");
             }
+            for (name, why) in &mounts.failed {
+                println!("not mounted: {name}: {why}");
+            }
             for m in &mounts.partitions {
                 println!("{:<14} {:<16} {:<18} {}", m.partition, m.device.display(), m.mount_point.display(), m.filesystem);
             }
@@ -565,17 +568,37 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
         skyward_sys::kmsg(&format!("logd not started: {e:#}"))?;
     }
     let services: Vec<Started> = cfg.services.iter().filter(|s| s.runs_on(&props)).cloned().map(Started::from).collect();
-    bring_up_firmware(cfg)?;
-    for name in &cfg.partitions.mounted {
-        let at = skyward_block::fstab::mount(name)?;
-        skyward_sys::kmsg(&format!("{name} is mounted on {}", at.display()))?;
+    // What the data partition needs to open is the key service, which does
+    // not depend on the firmware partition, the extra mounts or the kernel
+    // modules below. A failure in any of those must not keep the key
+    // service from starting, so each goes to the kernel log and bring-up
+    // carries on: one damaged partition or missing module costs that
+    // part, not the data partition.
+    if let Err(e) = bring_up_firmware(cfg) {
+        skyward_sys::kmsg(&format!("firmware not brought up: {e:#}"))?;
     }
-    for path in load_modules(cfg, &cfg.modules.load)? {
-        skyward_sys::kmsg(&format!("loaded {}", path.display()))?;
+    for name in &cfg.partitions.mounted {
+        match skyward_block::fstab::mount(name) {
+            Ok(at) => skyward_sys::kmsg(&format!("{name} is mounted on {}", at.display()))?,
+            Err(e) => skyward_sys::kmsg(&format!("{name} not mounted: {e:#}"))?,
+        }
+    }
+    let folders = module_folders(cfg)?;
+    for name in &cfg.modules.load {
+        match skyward_modules::load(&folders, std::slice::from_ref(name)) {
+            Ok(paths) => {
+                for path in paths {
+                    skyward_sys::kmsg(&format!("loaded {}", path.display()))?;
+                }
+            }
+            Err(e) => skyward_sys::kmsg(&format!("module {name} not loaded: {e:#}"))?,
+        }
     }
     if !cfg.owners.is_empty() {
-        let handed = hand_over(&cfg.owners)?;
-        skyward_sys::kmsg(&format!("{handed} of the phone's own files handed to the accounts its init gives them"))?;
+        match hand_over(&cfg.owners) {
+            Ok(handed) => skyward_sys::kmsg(&format!("{handed} of the phone's own files handed to the accounts its init gives them"))?,
+            Err(e) => skyward_sys::kmsg(&format!("the phone's own files not handed to the accounts its init gives them: {e:#}"))?,
+        }
     }
     // Bring the WLAN driver up before the USB gadget is configured, as the
     // vendor's init does at post-fs-data: writing cnss's fs_ready with the
@@ -645,12 +668,24 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
     if let Some(dir) = &libraries {
         skyward_sys::kmsg(&format!("the phone's own libraries are at {}", dir.display()))?;
     }
-    services::start(&services, libraries.as_deref())?;
+    for service in &services {
+        if let Err(e) = services::start(std::slice::from_ref(service), libraries.as_deref()) {
+            skyward_sys::kmsg(&format!("the phone's program {} did not start: {e:#}", service.service.path))?;
+        }
+    }
     let steps = found.context("make out from the phone's partitions how its keys are used")?;
     for line in keys::describe(&steps) {
         skyward_sys::kmsg(&format!("for the phone's keys: {}", line.replace("\n  ", ", ")))?;
     }
-    keys::start(&steps, &module_folders(cfg)?)?;
+    let keys_started = keys::start(&steps, &folders);
+    align_boot_slot_to_data_key();
+    if let Err(e) = keys_started {
+        // What the data partition needs beyond the key service itself --
+        // the credential service, the weaver and the boot control -- may
+        // fail without taking the decryption page down; whoever tries the
+        // keys will be told what is missing there.
+        skyward_sys::kmsg(&format!("not every program for the phone's keys came up: {e:#}"))?;
+    }
     let agreed = agree_on_the_notes_key(&registering);
     // Give the WLAN driver a bounded chance to write fs_ready before the
     // port is configured. A driver stuck in a kernel insmod must not keep
@@ -934,108 +969,263 @@ fn patch_date_number(patched: &str) -> Option<u32> {
 /// That number as a YYYY-MM-DD date again.
 #[cfg(target_os = "android")]
 fn patch_date_text(patched: u32) -> String {
+    let patched = patch_date_of(patched);
     format!("{:04}-{:02}-{:02}", patched / 10000, patched / 100 % 100, patched % 100)
 }
 
-/// Set each of [`BUILD_VERSION`] to the installed system's value. An earlier
-/// run of the recovery service may have set it already, and init sets such
-/// a property only once.
+/// KeyMint counts patch levels by their day. Put every binding that comes
+/// from a keyblob into that form before comparing or printing it.
+#[cfg(target_os = "android")]
+use skyward_crypto::keymint::patch_date_of;
+
+/// Set each of [`BUILD_VERSION`] to the installed system's value, and
+/// where the system says none or an older one, to the data key's own
+/// ceiling, so the key service running in the recovery reports versions
+/// the data key can be renewed to. An earlier run of the recovery service
+/// may have set a property already, and init sets such a property only
+/// once.
 ///
 /// A data key made by newer firmware stays bound to that newer version
-/// after a downgrade; KeyMint then refuses its upgrade with
-/// INVALID_ARGUMENT because a version is higher than the system's. The
-/// keyblob's characteristics are plaintext, so its versions can be read
-/// here and used as the system's: that lets the key be used without
-/// changing the keyblob on disk.
+/// after a downgrade, or on a slot whose build properties are damaged or
+/// older than the installed system; KeyMint then refuses its use with
+/// KEY_REQUIRES_UPGRADE and its upgrade with INVALID_ARGUMENT while any
+/// version is higher than the service's. The keyblob's characteristics are
+/// plaintext, so its versions can be read here and used as the service's:
+/// that lets the key be used without changing the keyblob on disk.
 #[cfg(target_os = "android")]
 fn adopt_installed_version(props: &std::collections::HashMap<String, String>) -> Result<()> {
     // A damaged properties file can leave one of these unset. KeyMint still
-    // has to come up with whatever the installed system did say, so keep the
-    // values that are there and leave the rest at what init already has;
-    // setting a version from nothing would only bind the key to the wrong
-    // firmware. The missing one goes to the kernel log.
+    // has to come up with whatever is known, so keep the values that are
+    // there and leave the rest to the key's own binding below; setting a
+    // version from nothing would only bind the key to the wrong firmware.
     let mut versions: Vec<(String, String)> = BUILD_VERSION
         .iter()
         .filter_map(|name| match props.get(*name) {
             Some(value) => Some((name.to_string(), value.clone())),
             None => {
-                let _ = skyward_sys::kmsg(&format!("the installed system says no {name}; leaving it as it is"));
+                let _ = skyward_sys::kmsg(&format!("the installed system says no {name}"));
                 None
             }
         })
         .collect();
-    if versions.is_empty() {
-        return Ok(());
-    }
     fn value_of(versions: &[(String, String)], name: &str) -> Option<String> {
         versions.iter().find(|(n, _)| n == name).map(|(_, v)| v.clone())
+    }
+    fn current(versions: &[(String, String)], name: &str) -> String {
+        value_of(versions, name).or_else(|| skyward_sys::prop(name)).unwrap_or_default()
+    }
+    fn adopt(versions: &mut Vec<(String, String)>, name: &str, value: String) {
+        match versions.iter_mut().find(|(n, _)| n == name) {
+            Some(v) => v.1 = value,
+            None => versions.push((name.to_string(), value)),
+        }
     }
     if let Some(boot) = skyward_sys::prop("ro.vendor.boot_security_patch") {
         let _ = skyward_sys::kmsg(&format!("ro.vendor.boot_security_patch is {boot}"));
     }
     // A data key can be bound to firmware newer than the installed system
     // in any release (a downgrade, or an update whose properties are
-    // damaged). Adopt its plaintext binding only where the installed value
-    // is older, so the same path works for every Android version.
+    // damaged). Adopt its plaintext binding wherever the installed or
+    // running value is older, so the same path works for every Android
+    // version.
     if let Ok(blob) = std::fs::read(KEYMASTER_KEY_BLOB)
         && let Some(bound) = skyward_crypto::keymint::bound_versions(&blob)
     {
+        let shown = |v: Option<u32>| v.map(|v| v.to_string()).unwrap_or_else(|| "none".to_string());
         let _ = skyward_sys::kmsg(&format!(
-            "the data key is bound to OS {}.{} OS patch {} vendor patch {} boot patch {}",
-            bound.os_version / 10000,
-            bound.os_version % 10000 / 100,
-            bound.os_patchlevel,
-            bound.vendor_patchlevel,
-            bound.boot_patchlevel
+            "the data key is bound to OS {} OS patch {} vendor patch {} boot patch {}",
+            bound.os_version.map(|v| format!("{}.{}", v / 10000, v % 10000 / 100)).unwrap_or_else(|| "none".to_string()),
+            shown(bound.os_patchlevel),
+            shown(bound.vendor_patchlevel),
+            shown(bound.boot_patchlevel)
         ));
-        if let Some(current) = value_of(&versions, "ro.build.version.release")
-            && bound.os_version > os_version_number(&current).unwrap_or(0)
-        {
-            let (major, minor, sub) = (bound.os_version / 10000, bound.os_version % 10000 / 100, bound.os_version % 100);
-            let adopted = if sub != 0 { format!("{major}.{minor}.{sub}") } else if minor != 0 { format!("{major}.{minor}") } else { major.to_string() };
-            if let Some(v) = versions.iter_mut().find(|(n, _)| n == "ro.build.version.release") { v.1 = adopted; }
-            let _ = skyward_sys::kmsg(&format!("the data key was made for OS {}, adopted for its version binding", bound.os_version));
+        if let Some(bound_os) = bound.os_version {
+            let release = current(&versions, "ro.build.version.release");
+            if bound_os > os_version_number(&release).unwrap_or(0) {
+                let (major, minor, sub) = (bound_os / 10000, bound_os % 10000 / 100, bound_os % 100);
+                let adopted = if sub != 0 { format!("{major}.{minor}.{sub}") } else if minor != 0 { format!("{major}.{minor}") } else { major.to_string() };
+                adopt(&mut versions, "ro.build.version.release", adopted);
+                let _ = skyward_sys::kmsg(&format!("the data key was made for OS {bound_os}, adopted for its version binding"));
+            }
         }
         // KeyMint counts OS_PATCHLEVEL by the month (YYYYMM) and
-        // BOOT_PATCHLEVEL by the day (YYYYMMDD); the recovery feeds the
-        // latter from ro.build.version.security_patch.
-        let wanted = (bound.os_patchlevel.saturating_mul(100).saturating_add(1)).max(bound.boot_patchlevel);
-        if let Some(current) = value_of(&versions, "ro.build.version.security_patch")
-            && wanted > patch_date_number(&current).unwrap_or(0)
-        {
-            if let Some(v) = versions.iter_mut().find(|(n, _)| n == "ro.build.version.security_patch") { v.1 = patch_date_text(wanted); }
+        // BOOT_PATCHLEVEL and VENDOR_PATCHLEVEL by the day (YYYYMMDD); the
+        // recovery feeds the first from ro.build.version.security_patch,
+        // the vendor one from ro.vendor.build.security_patch and the boot
+        // one from ro.vendor.boot_security_patch where KeyMint reads that
+        // property (Qualcomm's takes it from the boot image header instead).
+        let os_patch = bound.os_patchlevel.map(patch_date_of).unwrap_or(0);
+        let boot = bound.boot_patchlevel.map(patch_date_of).unwrap_or(0);
+        let wanted = os_patch.max(boot);
+        let security = current(&versions, "ro.build.version.security_patch");
+        if wanted > 0 && wanted > patch_date_number(&security).unwrap_or(0) {
+            adopt(&mut versions, "ro.build.version.security_patch", patch_date_text(wanted));
             let _ = skyward_sys::kmsg(&format!("the data key was made for patch level {wanted}, adopted from its version binding"));
         }
-        if let Some(current) = value_of(&versions, "ro.vendor.build.security_patch")
-            && bound.vendor_patchlevel > patch_date_number(&current).unwrap_or(0)
-        {
-            if let Some(v) = versions.iter_mut().find(|(n, _)| n == "ro.vendor.build.security_patch") { v.1 = patch_date_text(bound.vendor_patchlevel); }
-            let _ = skyward_sys::kmsg(&format!("the data key was made for vendor patch {}, adopted from its version binding", bound.vendor_patchlevel));
+        let vendor = bound.vendor_patchlevel.map(patch_date_of).unwrap_or(0);
+        let vendor_now = current(&versions, "ro.vendor.build.security_patch");
+        if vendor > 0 && vendor > patch_date_number(&vendor_now).unwrap_or(0) {
+            adopt(&mut versions, "ro.vendor.build.security_patch", patch_date_text(vendor));
+            let _ = skyward_sys::kmsg(&format!(
+                "the data key was made for vendor patch {}, adopted from its version binding",
+                bound.vendor_patchlevel.unwrap_or(0)
+            ));
         }
-        // KeyMint reads BOOT_PATCHLEVEL from ro.vendor.boot_security_patch.
-        // When it is unset it falls back to OS_PATCHLEVEL (YYYYMM), which
-        // drops the day: a key bound to 20261101 then saw 202611 and
-        // upgradeKey answered INVALID_ARGUMENT (-38). Give it the key's date.
-        let boot_now = value_of(&versions, "ro.vendor.boot_security_patch")
-            .or_else(|| skyward_sys::prop("ro.vendor.boot_security_patch"))
-            .unwrap_or_default();
-        if bound.boot_patchlevel > patch_date_number(&boot_now).unwrap_or(0) {
-            let text = patch_date_text(bound.boot_patchlevel);
-            if let Some(v) = versions.iter_mut().find(|(n, _)| n == "ro.vendor.boot_security_patch") {
-                v.1 = text;
-            } else {
-                skyward_sys::set_prop("ro.vendor.boot_security_patch", &text)?;
-            }
-            let _ = skyward_sys::kmsg(&format!("the data key was made for boot patch {}, adopted from its version binding", bound.boot_patchlevel));
+        let boot_now = current(&versions, "ro.vendor.boot_security_patch");
+        if boot > 0 && boot > patch_date_number(&boot_now).unwrap_or(0) {
+            adopt(&mut versions, "ro.vendor.boot_security_patch", patch_date_text(boot));
+            let _ = skyward_sys::kmsg(&format!(
+                "the data key was made for boot patch {}, adopted from its version binding",
+                bound.boot_patchlevel.unwrap_or(0)
+            ));
         }
     }
     for (name, value) in &versions {
-        if skyward_sys::prop(name).as_deref() != Some(value.as_str()) {
-            skyward_sys::set_prop(name, value)?;
+        if skyward_sys::prop(name).as_deref() != Some(value.as_str())
+            && let Err(e) = skyward_sys::set_prop(name, value)
+        {
+            let _ = skyward_sys::kmsg(&format!("{name} could not be set to the installed system's {value}: {e:#}"));
+            continue;
         }
         skyward_sys::kmsg(&format!("{name} is the installed system's {value}"))?;
     }
     Ok(())
+}
+
+/// Where the last automatic slot change wrote which slot it chose, so a
+/// slot whose boot image still does not give the patch the data key needs
+/// is not swung between forever. It is removed once a start finds the slot
+/// it runs from new enough, so a later start on an older slot may switch
+/// to the newer one again.
+#[cfg(target_os = "android")]
+const SLOT_STARTED: &str = "/metadata/skyward/slot-to-start";
+
+/// The boot patch level a slot's boot image gives the secure world, read
+/// from the boot image header at the start of its partition.
+#[cfg(target_os = "android")]
+fn boot_patch_level_of(slot: skyward_vab::Slot) -> Option<u32> {
+    let path = Path::new(skyward_block::BY_NAME).join(format!("boot{}", slot.suffix()));
+    match skyward_info::boot::patch_level_of(&path) {
+        Ok(Some(level)) => {
+            let _ = skyward_sys::kmsg(&format!(
+                "slot {}'s boot image gives boot patch {level}",
+                slot.letter()
+            ));
+            Some(level)
+        }
+        Ok(None) => {
+            let _ = skyward_sys::kmsg(&format!(
+                "slot {}'s boot image carries no build date its header can give",
+                slot.letter()
+            ));
+            None
+        }
+        Err(e) => {
+            let _ = skyward_sys::kmsg(&format!("slot {}'s boot header not read: {e:#}", slot.letter()));
+            None
+        }
+    }
+}
+
+/// The bootloader reads the boot image header of the active slot and gives
+/// the secure world the month packed in it as the boot patch level; KeyMint
+/// will not use or renew a data key bound to a newer boot patch level than
+/// that, whatever properties the recovery sets. When the data key's
+/// `BOOT_PATCHLEVEL` is newer than the boot image of the slot the phone
+/// started (an update wrote the system on one slot while the other still
+/// starts, or a slot was chosen by hand), start the slot whose boot image
+/// header is new enough, putting this recovery into that slot's recovery
+/// partition first where it does not hold Skyward. Nothing is changed when
+/// no slot is new enough or while an update is in flight. Reasons go to
+/// the kernel log and never hold the recovery back.
+#[cfg(target_os = "android")]
+fn align_boot_slot_to_data_key() {
+    if let Err(e) = try_align_boot_slot_to_data_key() {
+        let _ = skyward_sys::kmsg(&format!("the starting slot was left as it is: {e:#}"));
+    }
+}
+
+#[cfg(target_os = "android")]
+fn try_align_boot_slot_to_data_key() -> Result<()> {
+    let Some(slot) = skyward_vab::current_slot()? else { return Ok(()); };
+    let blob = match std::fs::read(KEYMASTER_KEY_BLOB) {
+        Ok(blob) => blob,
+        Err(e) => {
+            let _ = skyward_sys::kmsg(&format!("no data key to compare the slot's boot build with: {e}"));
+            return Ok(());
+        }
+    };
+    let Some(bound) = skyward_crypto::keymint::bound_versions(&blob) else { return Ok(()); };
+    let Some(bound_boot) = bound.boot_patchlevel else { return Ok(()); };
+    let needed = patch_date_of(bound_boot);
+    let Some(current) = boot_patch_level_of(slot) else { return Ok(()); };
+    let marker = Path::new(SLOT_STARTED);
+    if needed <= current {
+        // This slot gives the boot patch the key needs; a switch that was
+        // tried before has done its work and is forgotten.
+        if marker.exists() {
+            let _ = std::fs::remove_file(marker);
+        }
+        return Ok(());
+    }
+    let _ = skyward_sys::kmsg(&format!(
+        "the data key is bound to boot patch {needed}, newer than slot {}'s boot image ({current})",
+        slot.letter()
+    ));
+    let other = slot.other();
+    let Some(other_patch) = boot_patch_level_of(other) else { return Ok(()); };
+    if other_patch < needed {
+        let _ = skyward_sys::kmsg(&format!(
+            "neither slot's boot image gives the data key's boot patch {needed}; slot {} gives {other_patch}",
+            other.letter()
+        ));
+        return Ok(());
+    }
+    if skyward_vab::snapshot_state()? != skyward_vab::SnapshotState::None {
+        let _ = skyward_sys::kmsg("an update is in flight, so the starting slot is left as it is");
+        return Ok(());
+    }
+    if std::fs::read_to_string(marker).is_ok_and(|tried| tried.trim() == other.letter()) {
+        let _ = skyward_sys::kmsg(&format!(
+            "slot {} was tried already and still did not give the boot patch the data key needs; not switching again",
+            other.letter()
+        ));
+        return Ok(());
+    }
+    let dir = Path::new(skyward_block::BY_NAME);
+    let other_recovery = skyward_install::image::device(dir, "recovery", other);
+    let skyward_there = std::fs::File::open(&other_recovery)
+        .ok()
+        .and_then(|mut file| skyward_install::image::is_skyward(&mut file).ok())
+        .unwrap_or(false);
+    if !skyward_there {
+        let current_recovery = skyward_install::image::device(dir, "recovery", slot);
+        let len = skyward_block::size_bytes(&current_recovery).context("find the size of this recovery's partition")?;
+        let mut file = std::fs::File::open(&current_recovery).with_context(|| format!("open {}", current_recovery.display()))?;
+        skyward_install::image::flash_unmarked(&mut file, len, std::slice::from_ref(&other_recovery), &mut |_: u64, _: u64| {})
+            .with_context(|| format!("write this recovery into slot {}'s recovery partition", other.letter()))?;
+        let _ = skyward_sys::kmsg(&format!("this recovery is written into slot {}'s recovery partition", other.letter()));
+    }
+    let (binder, hardware) = (skyward_binder::driver::Binder::open()?, skyward_binder::driver::Binder::hardware()?);
+    let control = skyward_vab::boot::BootControl::open(&binder, &hardware)?;
+    control.set_active(other).with_context(|| format!("have slot {} start next", other.letter()))?;
+    if let Some(parent) = marker.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    {
+        use std::io::Write;
+        let mut file = std::fs::File::create(marker).with_context(|| format!("write {}", marker.display()))?;
+        file.write_all(other.letter().as_bytes()).with_context(|| format!("write {}", marker.display()))?;
+        file.sync_all().with_context(|| format!("flush {}", marker.display()))?;
+    }
+    let _ = skyward_sys::kmsg(&format!(
+        "slot {} starts next so its boot image gives the data key's boot patch; restarting recovery",
+        other.letter()
+    ));
+    skyward_sys::power(skyward_sys::Power::Recovery)?;
+    loop {
+        std::thread::sleep(std::time::Duration::from_secs(3600));
+    }
 }
 
 /// The recovery service. Its own folder is made and its log kept there from
@@ -1191,6 +1381,9 @@ fn prepare(cfg: &DeviceConfig, slot: skyward_vab::Slot) -> Result<Vec<skyward_co
         Ok(mounts) => {
             for d in &mounts.damaged {
                 skyward_sys::kmsg(&format!("super: {d}"))?;
+            }
+            for (name, why) in &mounts.failed {
+                skyward_sys::kmsg(&format!("partition {name} not mounted: {why}"))?;
             }
             for m in &mounts.partitions {
                 skyward_sys::kmsg(&format!("mounted {} on {} ({})", m.partition, m.mount_point.display(), m.filesystem))?;

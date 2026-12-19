@@ -21,6 +21,10 @@ pub struct Mounts {
     pub partitions: Vec<Mounted>,
     /// Damaged metadata copies in super that their backups stood in for.
     pub damaged: Vec<String>,
+    /// Partitions that could not be mapped or mounted, with the reason. One
+    /// damaged partition does not keep the others from being mounted, so
+    /// the key service and the data partition still come up.
+    pub failed: Vec<(String, String)>,
 }
 
 /// Where a logical partition goes in recovery. System goes to /mnt/system,
@@ -126,17 +130,21 @@ pub fn mount_partitions(slot: Slot) -> Result<Mounts> {
     };
 
     let shown = mounted_partitions(slot)?;
-    let mut mounts = Mounts { partitions: Vec::new(), damaged: md.damaged.clone() };
+    let mut mounts = Mounts { partitions: Vec::new(), damaged: md.damaged.clone(), failed: Vec::new() };
     for p in slot_partitions(&md, slot) {
         if let Some(m) = shown.iter().find(|m| m.partition == p.name) {
             mounts.partitions.push(m.clone());
             continue;
         }
-        let mounted = match through.map(|s| Ok::<_, anyhow::Error>((s, s.live(p)?))).transpose()? {
-            Some((s, Some(status))) => mount_snapshot(s, &md, &devices, p, &status, slot)?,
-            _ => map_and_mount(p, &devices, slot)?,
+        let mounted = match through.map(|s| Ok::<_, anyhow::Error>((s, s.live(p)?))).transpose() {
+            Ok(Some((s, Some(status)))) => mount_snapshot(s, &md, &devices, p, &status, slot),
+            Ok(_) => map_and_mount(p, &devices, slot),
+            Err(e) => Err(e),
         };
-        mounts.partitions.push(mounted);
+        match mounted {
+            Ok(mounted) => mounts.partitions.push(mounted),
+            Err(e) => mounts.failed.push((p.name.clone(), format!("{e:#}"))),
+        }
     }
     Ok(mounts)
 }
