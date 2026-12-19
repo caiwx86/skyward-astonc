@@ -327,6 +327,9 @@ pub enum Action {
     Pattern,
     /// Start receiving a package over USB.
     Sideload,
+    /// Patch the slot that starts next with the bundled KernelSU LKM, by
+    /// hand, rather than after a system update.
+    PatchKernelSu,
     /// Send the image to one of the partitions it fits.
     FlashPartition(usize),
     /// Send the image to these slots.
@@ -564,6 +567,8 @@ pub enum Effect {
     Adb(bool),
     /// Start receiving a package over USB.
     Sideload,
+    /// Patch the slot that starts next with the bundled KernelSU LKM.
+    PatchKernelSu,
     /// Start installing the file at this path from the top of a place,
     /// telling how it goes as [`Effect::Sideload`] does.
     InstallFile(Place, String),

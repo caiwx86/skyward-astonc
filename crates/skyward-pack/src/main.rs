@@ -68,8 +68,9 @@ enum Cmd {
         /// The monospaced typeface's licence, which goes with it.
         #[arg(long)]
         mono_license: PathBuf,
-        /// An AnyKernel3 zip to put in the ramdisk, for the install page
-        /// to patch a new system with after a system update.
+        /// A folder holding KernelSU's LKM patch resources: `ksuinit`,
+        /// `kernelsu.ko`, `ksud` and `manager.apk`. The install page patches
+        /// a system's init_boot with them after a system update or by hand.
         #[arg(long)]
         kernel_su: Option<PathBuf>,
         #[arg(long)]
@@ -165,8 +166,16 @@ fn main() -> Result<()> {
             rd.add(paths::FONT, 0o644, read(&font)?)?;
             rd.add(paths::MONO, 0o644, read(&mono)?)?;
             rd.add(paths::MONO_LICENSE, 0o644, read(&mono_license)?)?;
-            if let Some(path) = &kernel_su {
-                rd.add(paths::KERNEL_SU, 0o644, read(path)?)?;
+            if let Some(dir) = &kernel_su {
+                // KernelSU's LKM patch: the first program, the module that
+                // matches the phone's KMI, the daemon the module brings up,
+                // and the manager installed at first boot. Each is taken
+                // from the folder the caller names, so a build can carry
+                // the LKM for its kernel.
+                rd.add(paths::KSU_INIT, 0o755, read(&dir.join("ksuinit"))?)?;
+                rd.add(paths::KSU_MODULE, 0o644, read(&dir.join("kernelsu.ko"))?)?;
+                rd.add(paths::KSU_DAEMON, 0o755, read(&dir.join("ksud"))?)?;
+                rd.add(paths::KSU_MANAGER, 0o644, read(&dir.join("manager.apk"))?)?;
             }
             // A stock ramdisk may run logd without any scheduling profiles,
             // and logd stops as soon as it cannot find the one it asks for.

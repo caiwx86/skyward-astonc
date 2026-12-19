@@ -79,8 +79,8 @@ pub struct Install {
     pub keep_recovery: bool,
     /// A package is installed without being checked to be for this phone.
     pub skip_device_check: bool,
-    /// After a system update succeeds, flash the built-in KernelSU
-    /// AnyKernel3 zip for the slot that starts next.
+    /// After a system update succeeds, patch the slot that starts next
+    /// with the built-in KernelSU LKM.
     pub auto_kernelsu: bool,
 }
 

@@ -146,6 +146,24 @@ impl Ramdisk {
         }
     }
 
+    /// Give entry `name` another name, keeping everything else about it.
+    /// KernelSU's LKM init uses this to move the system's own `init` aside to
+    /// `init.real` before it puts its own `init` in the ramdisk. Where `to`
+    /// is already there it is replaced; where `name` is not there nothing is
+    /// changed, so a patch can be repeated without losing the real init.
+    pub fn rename(&mut self, name: &str, to: &str) -> Result<()> {
+        let at = self.entries.iter().position(|e| e.name == name);
+        let Some(at) = at else { return Ok(()) };
+        if let Some(dst) = self.entries.iter().position(|e| e.name == to) {
+            self.entries.remove(dst);
+            let at = self.entries.iter().position(|e| e.name == name).context("renamed entry")?;
+            self.entries[at].name = to.to_string();
+        } else {
+            self.entries[at].name = to.to_string();
+        }
+        Ok(())
+    }
+
     /// Add a root-owned regular file, creating missing parent directories.
     pub fn add(&mut self, name: &str, mode: u32, data: Vec<u8>) -> Result<()> {
         self.insert(name, S_IFREG | mode, data)

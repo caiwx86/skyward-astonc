@@ -760,7 +760,12 @@ verify_signatures_note = "开启后，仅安装带有本机官方签名的刷机
 flash_skyward_again = "自动重新刷入 Skyward"
 flash_skyward_again_note = "开启后，安装系统更新或刷机包时被覆盖的 recovery 分区将重新刷入 Skyward。"
 auto_kernel_su = "安装系统后自动打 KernelSU 补丁"
-auto_kernel_su_note = "开启后，系统更新安装成功时会自动刷入内置的 KernelSU AnyKernel3 内核，为即将启动的新槽位打上补丁。"
+auto_kernel_su_note = "开启后，系统更新安装成功时会自动用内置的 KernelSU LKM 修补即将启动槽位的 init_boot，并安装对应管理器。"
+patch_kernelsu = "手动打 KernelSU 补丁"
+patch_kernelsu_note = "立即用内置的 KernelSU LKM 修补当前槽位的 init_boot，并在首次开机时安装管理器。"
+kernelsu_patching = "正在用 KernelSU LKM 修补 init_boot…"
+kernelsu_done = "KernelSU 补丁已刷入，首次开机将自动安装管理器"
+kernelsu_failed = "KernelSU 补丁失败"
 skip_device_check = "跳过机型校验"
 skip_device_check_note = "开启后不再核对安装包与备份是否属于本机，写入其他机型的内容可能导致手机无法开机。"
 

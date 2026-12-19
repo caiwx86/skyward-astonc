@@ -15,9 +15,17 @@ pub mod ramdisk {
     /// The monospaced typeface's licence, which travels with every copy of
     /// it.
     pub const MONO_LICENSE: &str = "skyward/KirkMono-OFL.txt";
-    /// The AnyKernel3 zip the install page can flash after a system update,
-    /// with KernelSU built into the kernel.
-    pub const KERNEL_SU: &str = "skyward/AnyKernel3.zip";
+    /// KernelSU's LKM patch resources: the first program put in the
+    /// system's init_boot ramdisk, the loadable module matching the phone's
+    /// KMI, and the manager APK installed at first boot. Patching the
+    /// ramdisk instead of replacing the kernel works on any system whose
+    /// kernel shares the module's KMI.
+    pub const KSU_INIT: &str = "skyward/kernelsu/ksuinit";
+    pub const KSU_MODULE: &str = "skyward/kernelsu/kernelsu.ko";
+    pub const KSU_DAEMON: &str = "skyward/kernelsu/ksud";
+    pub const KSU_MANAGER: &str = "skyward/kernelsu/manager.apk";
+    /// Where KernelSU keeps its state on the phone's data partition.
+    pub const KSU_ADB: &str = "/data/adb";
     /// The recovery service binary init starts.
     pub const RECOVERY: &str = "system/bin/recovery";
     /// The first program of a system installed beside the installed one,

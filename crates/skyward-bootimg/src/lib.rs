@@ -3,6 +3,7 @@
 //! on a computer and by the recovery on the phone.
 
 mod image;
+pub mod kernelsu;
 mod ramdisk;
 
 pub use image::BootImage;

@@ -245,6 +245,20 @@ pub fn switch_unfinished(l: Lang, why: &str) -> String {
     texts::systems::switch::unfinished(l, why)
 }
 
+/// What the pages say while KernelSU's LKM is being patched into init_boot,
+/// once it is in, and why it did not go in.
+pub fn kernelsu_patching(l: Lang) -> &'static str {
+    l.pick(texts::install::KERNELSU_PATCHING)
+}
+
+pub fn kernelsu_done(l: Lang) -> &'static str {
+    l.pick(texts::install::KERNELSU_DONE)
+}
+
+pub fn kernelsu_failed(l: Lang, why: &str) -> String {
+    format!("{}: {why}", l.pick(texts::install::KERNELSU_FAILED))
+}
+
 /// Why the second system does not start yet while an update is in flight,
 /// which the main system has to start once more to merge; `None` when none
 /// is.

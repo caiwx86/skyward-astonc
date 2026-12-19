@@ -237,6 +237,7 @@ impl App {
                 }
                 _ => self.say(l.pick(INSTALL_UNFINISHED), now),
             },
+            Action::PatchKernelSu => return vec![Effect::PatchKernelSu],
             Action::FlashPartition(k) => {
                 if let Install::Choosing(choice) = &mut self.state.install
                     && choice.partitions[k].fits

@@ -39,6 +39,7 @@ hex = { workspace = true }
 skyward-backup = { path = "../skyward-backup" }
 skyward-binder = { path = "../skyward-binder" }
 skyward-crypto = { path = "../skyward-crypto" }
+skyward-kernelsu = { path = "../skyward-kernelsu" }
 skyward-files = { path = "../skyward-files" }
 zip = { version = "8.6.0", default-features = false }
 libc = { workspace = true }

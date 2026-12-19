@@ -873,7 +873,12 @@ verify_signatures_note = "When on, only zips signed with this phone's official k
 flash_skyward_again = "Flash Skyward again"
 flash_skyward_again_note = "When on, Skyward goes back into the recovery partitions a system update or flashable zip writes over."
 auto_kernel_su = "Patch KernelSU after a system update"
-auto_kernel_su_note = "When on, a successful system update is followed by the built-in KernelSU AnyKernel3 kernel, patching the slot that starts next."
+auto_kernel_su_note = "When on, a successful system update is followed by patching the next slot's init_boot with the built-in KernelSU LKM and installing its manager."
+patch_kernelsu = "Patch KernelSU now"
+patch_kernelsu_note = "Patch this phone's init_boot with the bundled KernelSU LKM and install its manager at first boot."
+kernelsu_patching = "Patching init_boot with KernelSU's LKM…"
+kernelsu_done = "KernelSU patch applied; the manager installs at first boot"
+kernelsu_failed = "KernelSU patch failed"
 skip_device_check = "Skip the phone check"
 skip_device_check_note = "When on, a package goes in without being checked to be for this phone; one made for another phone may leave this one unable to start."
 

@@ -101,11 +101,11 @@ pub struct State {
     /// Skyward goes back into the recovery partitions an install writes
     /// over.
     pub keep_recovery: bool,
-    /// After a system update succeeds, flash the built-in KernelSU
-    /// AnyKernel3 zip for the slot that starts next.
+    /// After a system update succeeds, patch the slot that starts next
+    /// with the built-in KernelSU LKM.
     pub auto_kernelsu: bool,
-    /// The recovery carries an AnyKernel3 zip that the install page can
-    /// flash after a system update.
+    /// The recovery carries the KernelSU LKM patch resources that the
+    /// install page can use after a system update or by hand.
     pub kernelsu_zip: bool,
     /// How Skyward went back into the recovery partitions the install
     /// wrote over, where it did.

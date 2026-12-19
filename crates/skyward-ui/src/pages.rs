@@ -1000,6 +1000,12 @@ pub fn install(cx: &Ctx) -> Frame {
         let options = widgets::list(&mut c, t, f, y + t.m.card_gap, &[row]);
         out.extend(hits(&options.rows, &[Action::Toggle(Switch::AutoKernelSu)]));
         y = widgets::footnote(&mut c, t, f, options.bottom, l.pick(texts::install::AUTO_KERNEL_SU_NOTE));
+        // Patch the slot that starts next here and now, without waiting for
+        // a system update. The same bundled LKM and manager are used.
+        let manual = Row::new(l.pick(texts::install::PATCH_KERNELSU)).subtitle(l.pick(texts::install::PATCH_KERNELSU_NOTE));
+        let manual_rows = widgets::list(&mut c, t, f, y + t.m.card_gap, &[manual]);
+        out.extend(hits(&manual_rows.rows, &[Action::PatchKernelSu]));
+        y = manual_rows.bottom;
     }
     // A package that names another phone is refused, unless this is turned
     // on: the row says what that risks, and is tinted while it stands.

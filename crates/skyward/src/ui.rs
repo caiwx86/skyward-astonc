@@ -4,6 +4,7 @@ use crate::filework;
 use crate::haptics::Haptics;
 use crate::relabel;
 use crate::input::{monotonic_ms, Event, Inputs};
+use crate::kernelsu;
 use crate::merge;
 use crate::modules;
 use crate::secret;
@@ -1465,6 +1466,11 @@ struct Pages<'a> {
     merger: Option<merge::Merger>,
     /// The second system's work, on a phone that can hold one.
     systems_worker: Option<systems::Worker>,
+    /// Patching init_boot with KernelSU's LKM, on a thread of its own.
+    kernelsu_patcher: Option<kernelsu::Patcher>,
+    /// An automatic patch after an update is the last thing before the phone
+    /// starts the system it patched, whether the patch went in or not.
+    kernelsu_leaves: bool,
     /// A switch the system asked for, under way; then the phone starts the
     /// system switched to.
     switch_asked: bool,
@@ -1673,8 +1679,34 @@ impl<'a> Pages<'a> {
         let by_name = Path::new(skyward_block::BY_NAME);
         let both = |base: &str| -> Result<bool> { Ok(by_name.join(format!("{base}_a")).try_exists()? && by_name.join(format!("{base}_b")).try_exists()?) };
         app.state.recovery_partitions = both("recovery")?;
-        app.state.kernelsu_zip = Path::new("/").join(skyward_config::ramdisk::KERNEL_SU).is_file();
+        // The KernelSU LKM patch is offered only where the recovery carries
+        // all of its resources: the init program, the module for this phone's
+        // KMI, the daemon the module brings up, and the manager to install.
+        let ksu = |path: &str| Path::new("/").join(path);
+        app.state.kernelsu_zip = [
+            ksu(skyward_config::ramdisk::KSU_INIT),
+            ksu(skyward_config::ramdisk::KSU_MODULE),
+            ksu(skyward_config::ramdisk::KSU_DAEMON),
+            ksu(skyward_config::ramdisk::KSU_MANAGER),
+        ]
+        .iter()
+        .all(|path| path.is_file());
         app.state.dual_boot = app.state.recovery_partitions && both("boot")? && both("init_boot")?;
+        // The KernelSU patcher, when the resources are there. Patches run on
+        // a thread of their own, so reading and writing init_boot never
+        // holds the pages.
+        let kernelsu_patcher = match app.state.kernelsu_zip {
+            true => Some(kernelsu::Patcher::start(
+                by_name.to_path_buf(),
+                kernelsu::Resources {
+                    init: ksu(skyward_config::ramdisk::KSU_INIT),
+                    module: ksu(skyward_config::ramdisk::KSU_MODULE),
+                    daemon: ksu(skyward_config::ramdisk::KSU_DAEMON),
+                    manager: ksu(skyward_config::ramdisk::KSU_MANAGER),
+                },
+            )?),
+            false => None,
+        };
         // The second system's work; the systems are read at once, for the home
         // page to name the one that starts, once a switch cut off before is
         // finished.
@@ -1778,6 +1810,8 @@ impl<'a> Pages<'a> {
             backuper: None,
             merger: None,
             systems_worker,
+            kernelsu_patcher,
+            kernelsu_leaves: false,
             switch_asked: false,
             switched: false,
             servers: Arc::new(Mutex::new(Vec::new())),
@@ -1997,6 +2031,7 @@ impl<'a> Pages<'a> {
         self.backup_told(now);
         self.merge_told(now)?;
         self.systems_told(now)?;
+        self.kernelsu_told(now)?;
         self.wlan_told(now)?;
         self.keep_settings(now)?;
         self.updates_told(now)?;
@@ -2208,6 +2243,9 @@ impl<'a> Pages<'a> {
         if let Some(s) = &self.systems_worker {
             fds.push(s.fd());
         }
+        if let Some(k) = &self.kernelsu_patcher {
+            fds.push(k.fd());
+        }
         if let Some(m) = &self.module_installer {
             fds.push(m.fd());
         }
@@ -2231,6 +2269,7 @@ impl<'a> Pages<'a> {
             || self.decryptor.is_some()
             || self.part_worker.is_some()
             || self.module_installer.is_some()
+            || self.kernelsu_patcher.as_ref().is_some_and(kernelsu::Patcher::busy)
             || self.checker.is_some()
             || self.downloader.is_some()
             || self.skyward_checker.is_some()
@@ -2364,15 +2403,66 @@ impl Pages<'_> {
     }
 
     /// An official update is installed: when the install page's KernelSU
-    /// switch is on, flash the bundled AnyKernel3 zip for the slot that
-    /// starts next before this recovery leaves.
+    /// switch is on, patch the slot that starts next with KernelSU's LKM
+    /// before this recovery leaves. The patch runs on its own thread so the
+    /// pages keep answering while init_boot is read, changed and written.
     fn auto_kernelsu(&mut self) -> Result<()> {
         self.leave_at = None;
-        let path = Path::new("/").join(skyward_config::ramdisk::KERNEL_SU);
-        let options = Options { signed: false, ..install_options(&self.app, &self.info.names) };
-        self.auto_kernel = true;
-        self.installer = Some(Installer::auto_kernel(path, detach(self.programs.to_vec()), options)?);
-        let _ = skyward_sys::kmsg("install: the installed system is patched with the bundled KernelSU kernel");
+        self.kernelsu_leaves = true;
+        let slot = skyward_vab::current_slot()?.context("not an A/B phone")?.other();
+        let patcher = self.kernelsu_patcher.as_mut().context("the KernelSU resources are not carried by this recovery")?;
+        patcher.send(kernelsu::Task::Patch { slot, adb: PathBuf::from(skyward_config::ramdisk::KSU_ADB) });
+        let _ = skyward_sys::kmsg("install: patching the installed system's init_boot with the bundled KernelSU LKM");
+        Ok(())
+    }
+
+    /// Patch the slot the phone is on now with KernelSU's LKM, on the
+    /// install page's manual button. The automatic patch after an update
+    /// goes to the other slot, the one that update wrote.
+    fn manual_kernelsu(&mut self) -> Result<()> {
+        let slot = skyward_vab::current_slot()?.context("not an A/B phone")?;
+        let patcher = self.kernelsu_patcher.as_mut().context("the KernelSU resources are not carried by this recovery")?;
+        patcher.send(kernelsu::Task::Patch { slot, adb: PathBuf::from(skyward_config::ramdisk::KSU_ADB) });
+        let _ = skyward_sys::kmsg("install: patching init_boot with the bundled KernelSU LKM by hand");
+        Ok(())
+    }
+
+    /// What the KernelSU patcher told: the patch went in or why it did not.
+    /// The message is shown on the page and kept in the kernel log.
+    fn kernelsu_told(&mut self, now: u64) -> Result<()> {
+        let Some(patcher) = &self.kernelsu_patcher else { return Ok(()) };
+        let lang = self.app.state.lang;
+        for ev in patcher.events() {
+            match ev {
+                kernelsu::Event::Started => {
+                    skyward_sys::kmsg("kernelsu: patching init_boot")?;
+                    self.app.report(skyward_ui::fmt::kernelsu_patching(lang), now);
+                }
+                kernelsu::Event::Done(applied) => {
+                    skyward_sys::kmsg(&format!(
+                        "kernelsu: patched {} (already patched: {}), manager at {}",
+                        applied.partition.display(), applied.was_patched, applied.manager.display()
+                    ))?;
+                    self.app.report(skyward_ui::fmt::kernelsu_done(lang), now);
+                    // An automatic patch was the last thing before leaving;
+                    // the phone can start the system it just patched now.
+                    if self.kernelsu_leaves {
+                        self.kernelsu_leaves = false;
+                        self.leave_at = Some(now + LEAVE_AFTER_MS);
+                    }
+                }
+                kernelsu::Event::Failed(why) => {
+                    skyward_sys::kmsg(&format!("kernelsu: patch failed: {why}"))?;
+                    self.app.report(&skyward_ui::fmt::kernelsu_failed(lang, &why), now);
+                    // The system itself did install: a patch that did not go
+                    // in must not hold the phone in recovery indefinitely.
+                    if self.kernelsu_leaves {
+                        self.kernelsu_leaves = false;
+                        self.leave_at = Some(now + LEAVE_AFTER_MS);
+                    }
+                }
+            }
+        }
         Ok(())
     }
 
@@ -3131,6 +3221,11 @@ impl Pages<'_> {
                     self.installer = Some(Installer::start(detach(self.programs.to_vec()), install_options(&self.app, &self.info.names))?);
                     self.sideloading = true;
                 }
+            }
+            Effect::PatchKernelSu => {
+                // The button only appears where the patcher was started, so
+                // this cannot be asked for on a phone without the resources.
+                self.manual_kernelsu()?;
             }
             Effect::InstallFile(place, path) => {
                 if self.may_install(now)? {
