@@ -66,8 +66,9 @@ pub fn set(config: &str, timeout: Duration) -> Result<()> {
     set_holding(config, timeout)
 }
 
-/// `set`, with the lock already held.
-fn set_holding(config: &str, timeout: Duration) -> Result<()> {
+/// `set`, with the lock already held: for a caller that keeps the port's
+/// lock across more than one step of a change, see `with_changing`.
+pub fn set_holding(config: &str, timeout: Duration) -> Result<()> {
     set_prop("sys.usb.config", config)?;
     wait_prop("sys.usb.state", config, timeout)?;
     if config == "none" {
@@ -111,6 +112,15 @@ fn switch_holding(config: &str, timeout: Duration) -> Result<()> {
     set_holding(config, timeout)
 }
 
+/// Run `work` with the port's change lock held. A caller that sets a
+/// function's ready property and then asks for the function as one change
+/// uses this, with `set_holding` for the second step: neither another
+/// change of the port nor a `with_port_off` can come between them.
+pub fn with_changing<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
+    let _one_at_a_time = changing();
+    work()
+}
+
 /// Run `work` with the port held off, so no USB gadget is active while it
 /// runs: cnss's fs_ready may only be written then. Where the port is up,
 /// it is taken through "none" first, and handed back to what the recovery
@@ -134,9 +144,12 @@ pub fn with_port_off<T>(timeout: Duration, work: impl FnOnce() -> Result<T>) -> 
     } else {
         Ok(())
     };
-    let out = done?;
+    // The port is handed back even where `work` failed: returning its
+    // error before the result of the restore would skip the restore, and
+    // leave the port offering nothing for as long as the recovery runs.
+    let out = done;
     back?;
-    Ok(out)
+    out
 }
 
 #[cfg(test)]

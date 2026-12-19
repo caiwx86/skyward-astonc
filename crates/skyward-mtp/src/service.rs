@@ -77,6 +77,9 @@ impl Service {
         let stop = Arc::new(AtomicBool::new(false));
         let responder = Responder::new(device, zone, stop.clone());
         let mail = Mailbox { asked, pending: VecDeque::new(), stop: stop.clone() };
+        // READY only says the function's descriptors are there; it is not
+        // a change of `sys.usb.config`, so it takes no part in the port's
+        // change lock. Every change of the port itself goes through usb::*.
         skyward_sys::set_prop(READY, "1")?;
         let thread = thread::Builder::new()
             .name("mtp".into())
@@ -89,6 +92,9 @@ impl Service {
                     // with it adb, unless it goes to what it offers without
                     // file transfer first.
                     skyward_sys::usb::set_mtp(false);
+                    // Reading the state only avoids a switch the port does
+                    // not need; the switch itself holds the port's lock,
+                    // so it cannot overtake a `with_port_off`.
                     if skyward_sys::prop("sys.usb.state").is_some_and(|state| skyward_sys::usb::offers_mtp(&state))
                         && let Err(e) = skyward_sys::usb::switch(skyward_sys::usb::resting(), PORT_SWITCH)
                     {

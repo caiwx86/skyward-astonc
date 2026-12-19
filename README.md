@@ -84,7 +84,7 @@ These are the changes this fork adds on top of upstream 0.6.1 (`fdabdfe`):
 | Display | Sets the panel's normal maximum brightness from OPPO's `oplus,dsi-bl-normal-max-level` property, with the 1264 × 2780 panel and its rounded corners described in the device config. |
 | Touch | Loads `synaptics_tcm2` for the Synaptics S3910 behind OPPO's HBP touch driver (`synaptics,tcm-spi-hbp`); the vendor's touch daemon is not needed. |
 | Haptics | Loads `qcom-hv-haptics` from `vendor_dlkm` and reads the motor's period (5882 µs) from the device tree until calibration runs. |
-| Wi-Fi | Starts the ADSP and the modem (whose DMS service gives the WLAN MAC), loads the cnss2 stack and `qca_cld3_kiwi_v2` over PCIe, reads `wlan/WCNSS_qcom_cfg.ini` from persist, and joins the remembered network at startup. |
+| Wi-Fi | Carries its own `wpa_supplicant`, libraries, the cnss2 stack's `.ko` modules with their `modules.dep`, and every firmware file the WLAN and the display ask for in the recovery ramdisk; rewrites the ramdisk's ueventd firmware folders and puts that firmware in `/etc/firmware`, the loader's first folder, so no WLAN data comes from `vendor`, `odm` or `persist`. Starts the ADSP and the modem (whose DMS service gives the WLAN MAC) and joins the remembered network at startup. |
 | NFC / secure element | Loads `nxp-nci` and gives `/dev/nq-nci` to `nfc:nfc` with mode 0660, so the secure element service can register. |
 | Battery | Starts the ADSP after mounting `modem`; its PMIC GLINK services let OPPO's charger driver register the gauge, so the pages show the battery's level and temperature, in recovery and fastbootd. |
 | Keys and calibration | Mounts `persist`, where the secure world keeps key-service files, the WLAN MAC address and fingerprint calibration. |
@@ -92,6 +92,12 @@ These are the changes this fork adds on top of upstream 0.6.1 (`fdabdfe`):
 | Stock recovery | Disables OPPO's `phoenix_recovery`, which would restart the phone after half an hour and lose the boot request in `misc`. |
 | System info | Reads OPPO's build ID from the root of its partition, where init reads it, so the About page shows the installed system's version. |
 | Backup and wipe | Backs up OPPO's baseband/EFS partitions (`modemst1`, `modemst2`, `fsg`, `fsc`, `persist`) and leaves the secure-world folders in /data out; wipes OPPO's log folders. |
+
+The WLAN bundle in `resources/wlan/astonc` holds `wpa_supplicant`, `lib64/`,
+`modules/` (the driver's `.ko` files and their `modules.dep`) and `firmware/`
+(the `kiwi/`, `wlan/` and panel files the drivers ask for). The packer puts
+them under `skyward/wlan` in the ramdisk and rewrites `system/etc/ueventd.rc`;
+as the recovery starts it copies `firmware/` into `/etc/firmware`.
 
 The full device configuration is in [`devices/astonc.toml`](devices/astonc.toml).
 

@@ -54,6 +54,15 @@ pub mod ramdisk {
     pub const WLAN_SUPPLICANT: &str = "skyward/wlan/wpa_supplicant";
     /// The libraries the bundled wpa_supplicant needs beside Android's.
     pub const WLAN_LIBRARIES: &str = "skyward/wlan/lib64";
+    /// The WLAN driver's modules the recovery carries, with their own
+    /// `modules.dep`: on a phone whose vendor_dlkm the WLAN need not read,
+    /// the driver and everything it depends on come from the ramdisk.
+    pub const WLAN_MODULES: &str = "skyward/wlan/modules";
+    /// The firmware the WLAN and the display ask for, carried in the
+    /// ramdisk. The recovery puts it in `/etc/firmware`, the first folder
+    /// the firmware loader looks in, so nothing it needs comes from the
+    /// phone's odm or persist partitions.
+    pub const WLAN_FIRMWARE: &str = "skyward/wlan/firmware";
 
     /// Whether the running root is Skyward's recovery ramdisk.
     pub fn in_recovery() -> bool {
@@ -1190,6 +1199,7 @@ mod tests {
         assert_eq!((cfg.display.width, cfg.display.height, cfg.display.density), (1264, 2780, 560));
         assert_eq!(cfg.display.diagonal, Some(6.78));
         assert_eq!(cfg.modules.load, ["synaptics_tcm2", "qcom-hv-haptics", "nxp-nci"], "the last brings the node the secure element service waits for");
+        assert_eq!(cfg.modules.sources[0], "skyward_wlan", "the WLAN driver and its dependencies come from the ramdisk first");
         assert_eq!((cfg.owners[0].user.as_str(), cfg.owners[0].group.as_str(), cfg.owners[0].mode), ("nfc", "nfc", 0o660));
         assert_eq!(cfg.owners[0].paths, ["/dev/nq-nci"]);
         assert_eq!(cfg.recovery.supervisor.as_deref(), Some("phoenix_recovery"));
@@ -1197,9 +1207,7 @@ mod tests {
         assert_eq!(cfg.firmware.as_ref().map(|f| f.remoteprocs.as_slice()), Some(&["adsp".to_string()][..]));
         let wlan = cfg.wlan.expect("the Ace 3's WLAN is described");
         assert_eq!(wlan.modules, ["cnss_prealloc", "cnss_utils", "cnss_plat_ipc_qmi_svc", "cnss_nl", "cnss2", "qca_cld3_kiwi_v2"]);
-        assert_eq!(wlan.firmware.len(), 1, "the driver asks for wlan/WCNSS_qcom_cfg.ini; its MAC comes from the modem's DMS service");
-        assert_eq!(wlan.firmware[0].name, "wlan/WCNSS_qcom_cfg.ini");
-        assert_eq!(wlan.firmware[0].path, "/mnt/vendor/persist/wlan/WCNSS_qcom_cfg.ini");
+        assert!(wlan.firmware.is_empty(), "the ramdisk carries every firmware the WLAN and the display ask for, including wlan/WCNSS_qcom_cfg.ini");
         assert_eq!(wlan.writes, [Write { path: "/sys/kernel/cnss/fs_ready".into(), value: "1".into() }]);
         assert_eq!(wlan.supplicant, format!("/{}", ramdisk::WLAN_SUPPLICANT), "the supplicant is carried in the recovery ramdisk");
         assert_eq!(wlan.libraries, ["/system/lib64".to_string(), format!("/{}", ramdisk::WLAN_LIBRARIES)], "its libraries are the ramdisk's, not the vendor partition's");

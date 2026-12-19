@@ -80,11 +80,14 @@ enum Cmd {
         /// partitions after a ColorOS 17 system update is installed.
         #[arg(long)]
         coloros17: Option<PathBuf>,
-        /// A folder holding the WLAN's own programs for a phone whose
-        /// WLAN does not read the vendor partition: `wpa_supplicant` and,
-        /// under `lib64/`, the libraries it needs beside the recovery's
-        /// own. The device configuration names the same files under
-        /// `skyward/wlan` in the ramdisk.
+        /// A folder holding everything the WLAN needs of its own for a
+        /// phone whose WLAN reads no other partition: `wpa_supplicant`,
+        /// under `lib64/` the libraries it needs beside the recovery's
+        /// own, under `modules/` the driver's `.ko` files with their
+        /// `modules.dep`, and under `firmware/` every file its drivers
+        /// ask the firmware loader for. The device configuration names
+        /// the same files under `skyward/wlan` in the ramdisk, and the
+        /// recovery's ueventd rules are rewritten to look there.
         #[arg(long)]
         wlan: Option<PathBuf>,
         #[arg(long)]
@@ -208,10 +211,11 @@ fn main() -> Result<()> {
                 rd.add(paths::COLOROS17_ENGINEERING_CDT, 0o644, read(&dir.join("engineering_cdt.img"))?)?;
             }
             let carried = |path: &str| path.trim_start_matches('/').starts_with("skyward/wlan/");
-            if let Some(w) = &device.wlan
-                && (carried(&w.supplicant) || w.libraries.iter().any(|l| carried(l)))
+            let own_modules = device.modules.sources.iter().any(|s| s == "skyward_wlan");
+            if own_modules
+                || device.wlan.as_ref().is_some_and(|w| carried(&w.supplicant) || w.libraries.iter().any(|l| carried(l)))
             {
-                ensure!(wlan.is_some(), "{} names the WLAN carried in the ramdisk; give --wlan <dir>", config.display());
+                ensure!(wlan.is_some(), "{} names what the WLAN carries in the ramdisk; give --wlan <dir>", config.display());
             }
             if let Some(dir) = &wlan {
                 let (supplicant, libraries) = wlan_files(dir)?;
@@ -222,6 +226,32 @@ fn main() -> Result<()> {
                         .and_then(|n| n.to_str())
                         .with_context(|| format!("{} is not a plain file name", library.display()))?;
                     rd.add(&format!("{}/{name}", paths::WLAN_LIBRARIES), 0o644, read(&library)?)?;
+                }
+                let modules = wlan_modules(dir)?;
+                ensure!(!own_modules || modules.is_some(), "{} names WLAN modules carried in the ramdisk, but {} holds no modules/ folder", config.display(), dir.display());
+                if let Some((dep, modules)) = modules {
+                    rd.add(&format!("{}/modules.dep", paths::WLAN_MODULES), 0o644, read(&dep)?)?;
+                    for path in modules {
+                        let name = path
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .with_context(|| format!("{} is not a plain file name", path.display()))?;
+                        rd.add(&format!("{}/{name}", paths::WLAN_MODULES), 0o644, read(&path)?)?;
+                    }
+                }
+                if let Some(firmware) = wlan_firmware(dir)? {
+                    for (name, path) in firmware {
+                        rd.add(&format!("{}/{name}", paths::WLAN_FIRMWARE), 0o644, read(&path)?)?;
+                    }
+                    // The phone's own ueventd rules name the odm and
+                    // persist folders its WLAN firmware is taken from.
+                    // Its rules on those partitions go on to add them
+                    // back, but only after the folders named here, and
+                    // every file the drivers ask for is in /etc/firmware
+                    // once the recovery has put its own there.
+                    let rc = String::from_utf8(rd.find(UEVENTD_RC).with_context(|| format!("{UEVENTD_RC} is not in the ramdisk"))?.data.clone())
+                        .with_context(|| format!("{UEVENTD_RC} is not text"))?;
+                    rd.replace(UEVENTD_RC, own_firmware_directories(&rc)?.into_bytes())?;
                 }
             }
             // A stock ramdisk may run logd without any scheduling profiles,
@@ -274,6 +304,18 @@ const RECOVERY: &str = "recovery";
 
 /// The init rules a stock recovery's ramdisk starts its programs by.
 const INIT_RC: &str = "system/etc/init/hw/init.rc";
+
+/// The ueventd rules a stock ramdisk carries, whose firmware folders are
+/// rewritten when the recovery carries the WLAN's firmware itself.
+const UEVENTD_RC: &str = "system/etc/ueventd.rc";
+
+/// The firmware folders a recovery carrying its own WLAN firmware names:
+/// the loader's built-in first folder, the folder it carries them under,
+/// and the modem partition's images for the ADSP and the secure services.
+/// The odm and persist folders a phone names are left out; the rules on
+/// those partitions add them back only after these, and every file the
+/// drivers ask for is answered from `/etc/firmware` first.
+const FIRMWARE_DIRECTORIES: &str = "firmware_directories /etc/firmware/ /skyward/wlan/firmware/ /firmware/image/ /vendor/firmware_mnt/image/";
 
 /// Take the recovery partition out of the stock build's full update package
 /// on its server, reading only what that partition takes of it, and write it
@@ -440,6 +482,101 @@ fn wlan_files(dir: &Path) -> Result<(PathBuf, Vec<PathBuf>)> {
     Ok((supplicant, libraries))
 }
 
+/// The modules of a WLAN bundle the recovery carries: `modules.dep` and
+/// the `.ko` files beside it, sorted by name. A bundle with a `modules/`
+/// folder that has no `modules.dep` or no module is refused; one without
+/// the folder carries no modules at all.
+fn wlan_modules(dir: &Path) -> Result<Option<(PathBuf, Vec<PathBuf>)>> {
+    let folder = dir.join("modules");
+    if !folder.is_dir() {
+        return Ok(None);
+    }
+    let dep = folder.join("modules.dep");
+    ensure!(dep.is_file(), "{} holds no modules.dep", folder.display());
+    let mut modules: Vec<PathBuf> = std::fs::read_dir(&folder)
+        .with_context(|| format!("read {}", folder.display()))?
+        .map(|entry| entry.map(|e| e.path()))
+        .collect::<std::io::Result<Vec<_>>>()?
+        .into_iter()
+        .filter(|path| path.extension().is_some_and(|ext| ext == "ko"))
+        .collect();
+    modules.sort();
+    ensure!(!modules.is_empty(), "{} holds no .ko modules", folder.display());
+    for path in &modules {
+        ensure!(path.is_file(), "{} is not a file", path.display());
+    }
+    Ok(Some((dep, modules)))
+}
+
+/// The firmware of a WLAN bundle the recovery carries: every file under
+/// `firmware/`, as its relative name and its path, sorted by name. A
+/// bundle with a `firmware/` folder that holds no file is refused; one
+/// without the folder carries no firmware at all.
+fn wlan_firmware(dir: &Path) -> Result<Option<Vec<(String, PathBuf)>>> {
+    let root = dir.join("firmware");
+    if !root.is_dir() {
+        return Ok(None);
+    }
+    let mut files = Vec::new();
+    collect_firmware(&root, Path::new(""), &mut files)?;
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    ensure!(!files.is_empty(), "{} holds no firmware", root.display());
+    Ok(Some(files))
+}
+
+/// Every file under `root` at `rel`, with the name the loader will ask for.
+fn collect_firmware(root: &Path, rel: &Path, files: &mut Vec<(String, PathBuf)>) -> Result<()> {
+    let at = root.join(rel);
+    for entry in std::fs::read_dir(&at).with_context(|| format!("read {}", at.display()))? {
+        let entry = entry.with_context(|| format!("read {}", at.display()))?;
+        // A directory entry's name is one plain component; `file_name`
+        // cannot hold a path or a `..` a ramdisk entry could escape with.
+        let name = entry.file_name();
+        let child = rel.join(&name);
+        let path = root.join(&child);
+        if path.is_dir() {
+            collect_firmware(root, &child, files)?;
+        } else {
+            let name = child.to_str().with_context(|| format!("{} is not a plain firmware name", path.display()))?;
+            files.push((name.to_string(), path));
+        }
+    }
+    Ok(())
+}
+
+/// `rc` with the firmware folders the phone names replaced by the ones
+/// the recovery carries, and the imports of the odm's own extra firmware
+/// rules commented out. Every other line, in particular the device node
+/// permissions of the phone's own vendor and odm rules, stays as it was.
+fn own_firmware_directories(rc: &str) -> Result<String> {
+    let mut out = String::with_capacity(rc.len() + FIRMWARE_DIRECTORIES.len());
+    let mut found = false;
+    for line in rc.split_inclusive('\n') {
+        let body = line.trim_end_matches(['\n', '\r']);
+        let command = body.trim();
+        if command.starts_with("firmware_directories") {
+            // Leave the phone's line as a comment so what it named is
+            // still legible in the built recovery.
+            out.push_str("# ");
+            out.push_str(body);
+            out.push('\n');
+            out.push_str(FIRMWARE_DIRECTORIES);
+            out.push('\n');
+            found = true;
+            continue;
+        }
+        // The reserve rc only adds another persist folder, and the wifi
+        // rc it names does not exist on the phone: neither is a rule the
+        // recovery has to import.
+        if ["import /odm/etc/ueventd.reserve.rc", "import /odm/etc/ueventd.wifi.rc"].contains(&command) {
+            out.push_str("# ");
+        }
+        out.push_str(line);
+    }
+    ensure!(found, "{UEVENTD_RC} names no firmware_directories line");
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -462,6 +599,59 @@ mod tests {
         std::fs::write(dir.path().join("wpa_supplicant"), b"program").unwrap();
         std::fs::remove_dir_all(&lib64).unwrap();
         assert!(wlan_files(dir.path()).is_err(), "a bundle without libraries is refused");
+    }
+
+    #[test]
+    fn a_wlan_bundle_carries_its_modules_and_firmware() {
+        let dir = tempfile::tempdir().unwrap();
+        let modules = dir.path().join("modules");
+        let firmware = dir.path().join("firmware/kiwi");
+        std::fs::create_dir_all(&modules).unwrap();
+        std::fs::create_dir_all(&firmware).unwrap();
+        std::fs::write(modules.join("modules.dep"), b"b.ko: a.ko\n").unwrap();
+        std::fs::write(modules.join("b.ko"), b"b").unwrap();
+        std::fs::write(modules.join("a.ko"), b"a").unwrap();
+        std::fs::write(modules.join("README"), b"not a module").unwrap();
+        std::fs::write(firmware.join("amss20.bin"), b"amss").unwrap();
+        std::fs::write(dir.path().join("firmware/iris7p.fw"), b"panel").unwrap();
+        let empty = tempfile::tempdir().unwrap();
+        assert!(wlan_modules(empty.path()).unwrap().is_none(), "a bundle may carry no modules");
+        let (dep, found) = wlan_modules(dir.path()).unwrap().unwrap();
+        assert_eq!(dep, modules.join("modules.dep"));
+        let names: Vec<String> = found.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        assert_eq!(names, ["a.ko", "b.ko"], "only the modules, in order");
+        let carried = wlan_firmware(dir.path()).unwrap().unwrap();
+        let names: Vec<String> = carried.iter().map(|(name, _)| name.clone()).collect();
+        assert_eq!(names, ["iris7p.fw", "kiwi/amss20.bin"], "every firmware file, by the name the loader asks for");
+        assert_eq!(carried[1].1, firmware.join("amss20.bin"));
+        std::fs::remove_file(modules.join("modules.dep")).unwrap();
+        assert!(wlan_modules(dir.path()).is_err(), "a modules folder without modules.dep is refused");
+        std::fs::write(modules.join("modules.dep"), b"b.ko: a.ko\n").unwrap();
+        std::fs::remove_file(firmware.join("amss20.bin")).unwrap();
+        std::fs::remove_file(dir.path().join("firmware/iris7p.fw")).unwrap();
+        assert!(wlan_firmware(dir.path()).is_err(), "a firmware folder with no file is refused");
+    }
+
+    #[test]
+    fn the_phones_firmware_folders_are_replaced_by_the_ramdisks() {
+        let rc = "\
+import /vendor/etc/ueventd.rc
+import /odm/etc/ueventd.rc
+import /odm/etc/ueventd.reserve.rc
+import /odm/etc/ueventd.wifi.rc
+# firmware_directories /etc/firmware/ /odm/firmware/
+firmware_directories /etc/firmware/ /odm/firmware/ /mnt/vendor/persist/copy/ /odm/etc/wifi/
+
+/dev/null                 0666   root       root
+";
+        let out = own_firmware_directories(rc).unwrap();
+        assert!(out.contains(&format!("\n{FIRMWARE_DIRECTORIES}\n")), "the recovery's own folders are named: {out}");
+        assert!(out.contains("# firmware_directories /etc/firmware/ /odm/firmware/ /mnt/vendor/persist/copy/ /odm/etc/wifi/"), "the phone's line is left as a comment: {out}");
+        assert!(out.starts_with("import /vendor/etc/ueventd.rc\n") && out.contains("\nimport /odm/etc/ueventd.rc\n"), "the node rules of both partitions are still imported: {out}");
+        assert!(out.contains("\n# import /odm/etc/ueventd.reserve.rc\n") && out.contains("\n# import /odm/etc/ueventd.wifi.rc\n"), "the odm's extra firmware rules are not: {out}");
+        assert!(out.contains("\n/dev/null                 0666   root       root\n"), "every other line stays: {out}");
+        assert!(out.contains("# firmware_directories /etc/firmware/ /odm/firmware/\n"), "the commented-out line of the phone stays a comment: {out}");
+        assert!(own_firmware_directories("import /vendor/etc/ueventd.rc\n").is_err(), "a recovery whose ueventd names no folders is refused");
     }
 
     #[test]

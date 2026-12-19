@@ -21,9 +21,12 @@ diagonal = 6.78
 corner_radius = 156
 
 [modules]
+# The WLAN driver and every module it depends on are carried in the
+# recovery's own ramdisk (resources/wlan/astonc/modules), with a
+# modules.dep of their own, so the driver no longer reads vendor_dlkm.
 # The kernel's own modules are in system_dlkm, which this build keeps at
 # the top of the partition rather than under a `flatten` folder of it.
-sources = ["vendor_boot", "vendor_dlkm", "vendor", "system_dlkm"]
+sources = ["skyward_wlan", "vendor_boot", "vendor_dlkm", "vendor", "system_dlkm"]
 
 # The touchscreen is Synaptics' S3910 over SPI, bound to OPPO's HBP driver
 # (`synaptics,tcm-spi-hbp`) the device tree enables: its driver takes the
@@ -53,9 +56,11 @@ paths = ["/dev/nq-nci"]
 [recovery]
 supervisor = "phoenix_recovery"
 
-# The firmware the WLAN chip loads, and the programs the secure world runs
-# for the secure element's service, are in the modem partition, which the
-# phone shows at /vendor/firmware_mnt and its own recovery leaves unmounted.
+# The programs the secure world runs for the secure element's service are in
+# the modem partition, which the phone shows at /vendor/firmware_mnt and its
+# own recovery leaves unmounted. The WLAN's own firmware is carried in the
+# recovery ramdisk instead, so it no longer reads the modem, odm or persist
+# partitions for it.
 [firmware]
 partition = "modem"
 # The kernel asks the firmware loader for the ADSP's images a few seconds in,
@@ -114,11 +119,17 @@ groups = ["root", "system", "wakelock", "graphics"]
 # asked of the page the stock system's NetworkStack names, which answers
 # 204 over plain HTTP.
 [wlan]
+# The driver's modules come from [modules]'s skyward_wlan source: the
+# ramdisk's own modules and their modules.dep, not vendor_dlkm's.
 modules = ["cnss_prealloc", "cnss_utils", "cnss_plat_ipc_qmi_svc", "cnss_nl", "cnss2", "qca_cld3_kiwi_v2"]
 writes = [{ path = "/sys/kernel/cnss/fs_ready", value = "1" }]
-firmware = [
-    { name = "wlan/WCNSS_qcom_cfg.ini", path = "/mnt/vendor/persist/wlan/WCNSS_qcom_cfg.ini" },
-]
+# Every file the WLAN and the display ask the firmware loader for is in
+# resources/wlan/astonc/firmware, carried under skyward/wlan/firmware in
+# the ramdisk and put in /etc/firmware as the recovery starts: the kernel's
+# first firmware folder, ahead of the odm and persist folders the phone's
+# own ueventd rules name. Nothing here comes from /odm, /mnt/vendor or
+# /vendor/firmware_mnt any more.
+firmware = []
 interface = "wlan0"
 supplicant = "/skyward/wlan/wpa_supplicant"
 libraries = ["/system/lib64", "/skyward/wlan/lib64"]

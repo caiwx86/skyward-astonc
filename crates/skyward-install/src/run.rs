@@ -18,7 +18,7 @@ use crate::signature::{self, Verdict};
 use crate::{Command, Event, Failure, Options, Outcome, Reflash, Refusal, Stage, ENGINE_LOG, SCRIPT_LOG};
 use anyhow::{anyhow, bail, ensure, Context as _, Result};
 use skyward_sys::worker::{Teller, Worker};
-use skyward_sys::{kmsg, prop};
+use skyward_sys::{kmsg, prop, usb};
 use skyward_vab::{Slot, SlotMaps, SnapshotState};
 use std::collections::HashSet;
 use std::ffi::CString;
@@ -169,8 +169,10 @@ impl Installer {
         let _ = self.commands.send(Command::Cancel);
         if self.shared.cancel() {
             // A read the computer never answers ends when the function goes
-            // away.
-            skyward_sys::set_prop("sys.usb.config", "none")?;
+            // away. Ask init through the port's lock, the same one a
+            // `with_port_off` holds while it writes cnss's fs_ready: a
+            // change of the port must not overtake that write.
+            usb::request("none")?;
         }
         Ok(())
     }

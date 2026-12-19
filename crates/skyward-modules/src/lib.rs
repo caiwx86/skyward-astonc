@@ -5,13 +5,15 @@ use std::path::{Path, PathBuf};
 
 pub mod modprobe;
 
-/// Where a module source's files are in the recovery: the vendor_boot
-/// ramdisk's modules under /lib/modules, the vendor_dlkm and vendor
-/// partitions where they are mounted, and the kernel's own modules in
-/// system_dlkm, which a phone keeps at the top of it or under a `flatten`
-/// folder of it.
+/// Where a module source's files are in the recovery: the WLAN modules the
+/// recovery carries in its own ramdisk under `ramdisk::WLAN_MODULES`, the
+/// vendor_boot ramdisk's modules under /lib/modules, the vendor_dlkm and
+/// vendor partitions where they are mounted, and the kernel's own modules
+/// in system_dlkm, which a phone keeps at the top of it or under a
+/// `flatten` folder of it.
 pub fn source_dir(source: &str) -> Result<PathBuf> {
     let candidates: &[&str] = match source {
+        "skyward_wlan" => &["/skyward/wlan/modules"],
         "vendor_boot" => &["/lib/modules"],
         "vendor_dlkm" => &["/vendor_dlkm/lib/modules"],
         "vendor" => &["/vendor/lib/modules"],

@@ -6,7 +6,7 @@
 //! the time, which the system clock is set to.
 
 use anyhow::{bail, ensure, Context, Result};
-use skyward_config::{Firmware, Wlan as Config};
+use skyward_config::{ramdisk, Firmware, Wlan as Config};
 use skyward_net::dhcp::{self, Kept, Lease};
 use skyward_net::http::Servers;
 use skyward_net::iface;
@@ -820,6 +820,7 @@ fn load_driver(cfg: &Config, modules: &[PathBuf]) -> Result<()> {
     let _one_at_a_time = BRINGING_UP.lock().unwrap_or_else(|e| e.into_inner());
     let net = Path::new("/sys/class/net").join(&cfg.interface);
     if !net.exists() {
+        stage()?;
         for file in &cfg.firmware {
             place(file)?;
         }
@@ -881,6 +882,38 @@ fn bring_up(cfg: &Config, modules: &[PathBuf]) -> Result<()> {
 /// ready to have it taken up yet.
 fn still_coming_up(e: &anyhow::Error) -> bool {
     e.chain().filter_map(|c| c.downcast_ref::<std::io::Error>()).any(|io| io.raw_os_error() == Some(libc::EBUSY))
+}
+
+/// Put the firmware the recovery carries where the firmware loader looks
+/// first. `/etc/firmware` is the first of ueventd's built-in folders, so a
+/// file there answers a driver's request before any file the phone's odm or
+/// persist partitions hold, whatever the ueventd rules on those partitions
+/// go on to add. The rules this recovery carries name folders of its own
+/// (see the packer), so nothing the WLAN or the display asks for has to
+/// come from a partition.
+fn stage() -> Result<()> {
+    let from = Path::new("/").join(ramdisk::WLAN_FIRMWARE);
+    if from.is_dir() {
+        copy_tree(&from, Path::new(FIRMWARE))?;
+    }
+    Ok(())
+}
+
+/// Copy a folder tree of firmware into the loader's folder, overwriting a
+/// file of the same name that is already there.
+fn copy_tree(from: &Path, to: &Path) -> Result<()> {
+    fs::create_dir_all(to).with_context(|| format!("make {}", to.display()))?;
+    for entry in fs::read_dir(from).with_context(|| format!("read {}", from.display()))? {
+        let entry = entry.with_context(|| format!("read {}", from.display()))?;
+        let at = entry.path();
+        let into = to.join(entry.file_name());
+        if at.is_dir() {
+            copy_tree(&at, &into)?;
+        } else {
+            fs::copy(&at, &into).with_context(|| format!("copy {} to {}", at.display(), into.display()))?;
+        }
+    }
+    Ok(())
 }
 
 /// Put a file the driver asks for where the firmware loader looks. One the

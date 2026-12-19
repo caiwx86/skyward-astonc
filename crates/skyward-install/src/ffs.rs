@@ -6,7 +6,7 @@
 use crate::adb::Link;
 use anyhow::{bail, ensure, Context, Result};
 use skyward_sys::set_prop;
-use skyward_sys::usb::{resting, set};
+use skyward_sys::usb::{resting, set, set_holding, with_changing};
 use std::fs::{File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Write};
 use std::mem::size_of;
@@ -448,8 +448,14 @@ impl Usb {
             .context("start the USB control thread")?;
         let usb = Usb { stop: Some(stop), control: Some(control) };
 
-        set_prop("sys.usb.ffs.ready", "1")?;
-        set("sideload", SWITCH)?;
+        // The descriptors are ready and the function is asked for as one
+        // change of the port: nothing may bring a gadget up between the
+        // ready property and the request, and a `with_port_off` writing
+        // cnss's fs_ready must not overtake either of them.
+        with_changing(|| {
+            set_prop("sys.usb.ffs.ready", "1")?;
+            set_holding("sideload", SWITCH)
+        })?;
         Ok((usb, Endpoints { out, inn, shared }))
     }
 
@@ -458,6 +464,10 @@ impl Usb {
     /// error from the control thread is returned.
     pub fn close(mut self, endpoints: Endpoints) -> Result<()> {
         set("none", SWITCH)?;
+        // The port holds nothing between these two changes. A
+        // `with_port_off` may take the lock here, but it does its work
+        // with the port off and hands the port back itself; the change
+        // below is the one that settles what the port offers.
         drop(endpoints);
         let answered = self.stop_control();
         drop(self);
