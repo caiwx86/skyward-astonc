@@ -921,7 +921,6 @@ fn patch_date_text(patched: u32) -> String {
 fn adopt_installed_version(props: &std::collections::HashMap<String, String>) -> Result<()> {
     let get = |name: &str| props.get(name).cloned().with_context(|| format!("the installed system says no {name}"));
     let mut versions = [get(BUILD_VERSION[0])?, get(BUILD_VERSION[1])?, get(BUILD_VERSION[2])?];
-    skyward_crypto::keymint::set_android_release(&versions[0]);
     let android16 = versions[0].split('.').next() == Some("16");
     if let Some(boot) = skyward_sys::prop("ro.vendor.boot_security_patch") {
         let _ = skyward_sys::kmsg(&format!("ro.vendor.boot_security_patch is {boot}"));
