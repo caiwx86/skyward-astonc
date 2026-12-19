@@ -526,6 +526,8 @@ optimizes = "Після оновлення система оптимізуєть
 merging = "Об’єднання"
 merging_note = "Розділи в super не прошиваються, доки об’єднання не завершиться. Воно триватиме й після повернення назад."
 cant_go_back = "Після об’єднання повернутися до системи, що була до оновлення, не можна."
+give_up = "Give up this update"
+give_up_note = "When given up, this update is not merged again and another package can be flashed."
 
 [relabel]
 rules_unread = "Не вдалося прочитати правила SELinux системи: {why}"

@@ -173,6 +173,21 @@ impl Snapshots {
         state_of(&self.update()?)
     }
 
+    /// Give up an update that is written and waits to merge: mark it
+    /// cancelled, so neither a merge nor the snapshot guard sees it again.
+    /// What it wrote stays as it is; a later flash or the next start takes
+    /// the snapshots away.
+    pub fn cancel(&self) -> Result<()> {
+        ensure!(self.exclusive, "the update's state is written only under an exclusive lock");
+        let mut status = self.update()?;
+        ensure!(
+            matches!(state_of(&status)?, UpdateState::Initiated | UpdateState::Unverified),
+            "only an update being written or waiting to merge can be given up"
+        );
+        status.state = UpdateState::Cancelled as i32;
+        write_atomic(&self.dir.join(STATE), &status.encode_to_vec())
+    }
+
     /// Write the update's status. The bootloader is told where the update
     /// stands as libsnapshot tells it: before a state that keeps it from
     /// erasing is written, and after one that lets it.

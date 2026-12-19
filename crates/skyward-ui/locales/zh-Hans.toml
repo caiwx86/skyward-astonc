@@ -517,6 +517,8 @@ optimizes = "更新后，系统会在后台进行一系列优化，期间可能�
 merging = "更新合并"
 merging_note = "合并完成前，暂不刷写 super 中的分区。返回后将继续合并。"
 cant_go_back = "合并后无法回到更新前的系统。"
+give_up = "放弃这次更新"
+give_up_note = "放弃后这次更新不会再合并，之后可以重新刷入其他包。"
 
 [relabel]
 rules_unread = "未能读取系统的 SELinux 规则：{why}"
@@ -577,7 +579,7 @@ reset_keeping_backups = "滑动以清除，保留备份"
 reset_all = "滑动以清除全部数据"
 delete = "滑动以删除"
 install_and_wipe = "滑动以安装并清除"
-merge = "滑动以合并"
+merge = "滑动以合并这次更新"
 fix = "滑动以修复"
 switch_and_reboot = "滑动以切换并重启"
 remove = "滑动以删除"

@@ -520,6 +520,8 @@ optimizes = "Güncellemeden sonra sistem arka planda kendini optimize eder; tele
 merging = "Birleştirme"
 merging_note = "Birleştirme bitene kadar super içindeki bölümler flashlanmaz. Geri döndükten sonra birleştirme devam eder."
 cant_go_back = "Birleştirildikten sonra güncelleme öncesindeki sisteme dönülemez."
+give_up = "Give up this update"
+give_up_note = "When given up, this update is not merged again and another package can be flashed."
 
 [relabel]
 rules_unread = "Sistemin SELinux kuralları okunamadı: {why}"

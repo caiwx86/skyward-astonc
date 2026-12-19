@@ -523,6 +523,8 @@ optimizes = "Après la mise à jour, le système s’optimise en arrière-plan\u
 merging = "Fusion"
 merging_note = "Les partitions de super ne sont pas flashées avant la fin de la fusion. La fusion se poursuit après un retour en arrière."
 cant_go_back = "Une fois la fusion terminée, il est impossible de revenir au système d’avant la mise à jour."
+give_up = "Give up this update"
+give_up_note = "When given up, this update is not merged again and another package can be flashed."
 
 [relabel]
 rules_unread = "Impossible de lire les règles SELinux du système\u00A0: {why}"

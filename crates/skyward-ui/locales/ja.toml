@@ -517,6 +517,8 @@ optimizes = "アップデート後、システムはバックグラウンドで�
 merging = "アップデートのマージ"
 merging_note = "マージが完了するまで、super 内のパーティションはフラッシュできません。戻ってもマージは続行されます。"
 cant_go_back = "マージ後は、アップデート前のシステムに戻せません。"
+give_up = "Give up this update"
+give_up_note = "When given up, this update is not merged again and another package can be flashed."
 
 [relabel]
 rules_unread = "システムの SELinux ルールを読み取れませんでした：{why}"

@@ -526,6 +526,8 @@ optimizes = "После обновления система выполняет �
 merging = "Слияние"
 merging_note = "До завершения слияния разделы в super не прошиваются. Если вернуться назад, слияние продолжится."
 cant_go_back = "После слияния вернуться к системе, которая была до обновления, нельзя."
+give_up = "Give up this update"
+give_up_note = "When given up, this update is not merged again and another package can be flashed."
 
 [relabel]
 rules_unread = "Не удалось прочитать правила SELinux системы: {why}"
