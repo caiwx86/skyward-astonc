@@ -40,6 +40,8 @@ const KEY_REQUIRES_UPGRADE: i32 = -62;
 const INVALID_ARGUMENT: i32 = -38;
 
 const PURPOSE_DECRYPT: i32 = 1;
+const TAG_PURPOSE: i32 = 536_870_913;
+const VALUE_KEY_PURPOSE: i32 = 7;
 const BLOCK_MODE_GCM: i32 = 32;
 const PADDING_NONE: i32 = 1;
 
@@ -292,20 +294,20 @@ impl<'a> KeyMint<'a> {
                 // (the metadata encryption key is bound to its
                 // secdiscardable hash), and it cannot unwrap the blob at
                 // all (INVALID_KEY_BLOB).
-                let renewed = self
-                    .upgrade(key_blob, |call| Self::upgrade_params(call, app_id))
-                    .or_else(|e| match status::refused_with(&e) {
-                        // Some firmware takes the GCM operation parameters as
-                        // upgradeKey's input instead of only the application id
-                        // (without Tag::PURPOSE). Retry that form when the first
-                        // is refused; a version binding still too high returns
-                        // the same error and is reported below.
-                        Some(INVALID_ARGUMENT) => self
-                            .upgrade(key_blob, |call| Self::gcm_params(call, app_id, nonce))
-                            .context("renew the key with the GCM parameters as a fallback"),
-                        _ => Err(e),
-                    })
-                    .context("renew the key for the firmware running now")?;
+                // Most firmware takes only the application id; some take the
+                // operation's GCM parameters (without PURPOSE, as keystore2
+                // does); others expect the whole parameter list including
+                // PURPOSE. Try the next form only when the previous one says
+                // INVALID_ARGUMENT. If every form says so, a version binding is
+                // still above the firmware and that is reported below.
+                let mut attempt = self.upgrade(key_blob, |call| Self::upgrade_params(call, app_id));
+                if attempt.as_ref().is_err_and(|e| status::refused_with(e) == Some(INVALID_ARGUMENT)) {
+                    attempt = self.upgrade(key_blob, |call| Self::gcm_params(call, app_id, nonce));
+                }
+                if attempt.as_ref().is_err_and(|e| status::refused_with(e) == Some(INVALID_ARGUMENT)) {
+                    attempt = self.upgrade(key_blob, |call| Self::gcm_params_with_purpose(call, app_id, nonce));
+                }
+                let renewed = attempt.context("renew the key for the firmware running now")?;
                 // A key already at the running firmware's versions has
                 // nothing to renew, and the service says so with no blob.
                 let renewed = match renewed.is_empty() {
@@ -344,13 +346,18 @@ impl<'a> KeyMint<'a> {
     /// named at all, so naming an empty one leaves it unable to unwrap a
     /// key that was made bound to nothing.
     fn gcm_params(call: &mut Parcel, app_id: &[u8], nonce: &[u8]) {
-        // The purpose is the method's own argument, not a key parameter.
-        // ColorOS 16's upgradeKey rejects a Tag::PURPOSE with
-        // INVALID_ARGUMENT; after a security patch advances (2026-09-01 to
-        // 2026-11-01) ColorOS 17's begin also returns KEY_REQUIRES_UPGRADE,
-        // and its upgradeKey refuses the same parameter. keystore2 leaves
-        // it out for both, so this does too.
-        call.i32(if app_id.is_empty() { 4 } else { 5 });
+        Self::gcm_params_mode(call, app_id, nonce, false);
+    }
+
+    /// Some KeyMint implementations expect Tag::PURPOSE among upgradeKey's
+    /// parameters (they treat these as the operation's full parameters).
+    /// Try this only after the two keystore2 forms are refused.
+    fn gcm_params_with_purpose(call: &mut Parcel, app_id: &[u8], nonce: &[u8]) {
+        Self::gcm_params_mode(call, app_id, nonce, true);
+    }
+
+    fn gcm_params_mode(call: &mut Parcel, app_id: &[u8], nonce: &[u8], with_purpose: bool) {
+        call.i32(if app_id.is_empty() { 4 } else { 5 } + i32::from(with_purpose));
         parameter(call, TAG_BLOCK_MODE, Value::Enum(VALUE_BLOCK_MODE, BLOCK_MODE_GCM));
         parameter(call, TAG_PADDING, Value::Enum(VALUE_PADDING_MODE, PADDING_NONE));
         parameter(call, TAG_MAC_LENGTH, Value::Integer(128));
@@ -358,6 +365,9 @@ impl<'a> KeyMint<'a> {
             parameter(call, TAG_APPLICATION_ID, Value::Blob(app_id));
         }
         parameter(call, TAG_NONCE, Value::Blob(nonce));
+        if with_purpose {
+            parameter(call, TAG_PURPOSE, Value::Enum(VALUE_KEY_PURPOSE, PURPOSE_DECRYPT));
+        }
     }
 
     /// Open a decryption with the key service and keep hold of it.
