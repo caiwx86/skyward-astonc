@@ -433,11 +433,21 @@ impl ByteStream {
     }
 }
 
-/// A name a sync command gives, kept under the shared folder.
+/// A name a sync command gives, kept under the shared folder. `adb push`
+/// and `adb pull` name the folder by its path on the phone (`/sdcard/...`),
+/// while this service holds it as its own root: take that prefix off so
+/// the two agree on where a file goes.
 fn within(root: &Path, asked: &[u8]) -> Option<PathBuf> {
     let text = String::from_utf8_lossy(asked);
+    let mut asked = text.as_ref();
+    let shown = root.to_string_lossy();
+    if let Some(rest) = asked.strip_prefix(shown.as_ref())
+        && (rest.is_empty() || rest.starts_with('/'))
+    {
+        asked = rest.trim_start_matches('/');
+    }
     let mut path = root.to_path_buf();
-    for part in Path::new(text.as_ref()).components() {
+    for part in Path::new(asked).components() {
         match part {
             std::path::Component::Normal(name) => path.push(name),
             std::path::Component::ParentDir if path != root => {
@@ -477,5 +487,8 @@ mod tests {
         assert_eq!(within(root, b"a/b"), Some(root.join("a/b")));
         assert_eq!(within(root, b"../../etc"), Some(root.join("etc")));
         assert_eq!(within(root, b"/a/../b"), Some(root.join("b")));
+        assert_eq!(within(root, b"/sdcard/a/b"), Some(root.join("a/b")), "adb names the shared folder by its own path");
+        assert_eq!(within(root, b"/sdcard"), Some(root.to_path_buf()));
+        assert_eq!(within(root, b"/sdcardish/a"), Some(root.join("sdcardish/a")), "a lookalike is an ordinary name");
     }
 }
