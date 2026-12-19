@@ -759,8 +759,19 @@ impl Station {
 /// WLAN is turned on.
 pub fn warm(cfg: &Config, modules: Vec<PathBuf>) {
     let cfg = cfg.clone();
+    // Writing cnss's fs_ready while a USB gadget is active panics this
+    // kernel into a freeze that answers neither the keys nor adb. That
+    // write, and the module loading just before it, therefore finish here
+    // on the calling thread, before the port is configured. Only the wait
+    // for the interface, which takes seconds over the chip's firmware and
+    // touches no such state, is left to a thread. The port is held off
+    // until prepare returns, so insmod cannot overtake it here.
+    if let Err(e) = load_driver(&cfg, &modules) {
+        let _ = skyward_sys::kmsg(&format!("the WLAN driver is not loaded: {e:#}"));
+        return;
+    }
     let warmed = thread::Builder::new().name("wlan warm".into()).spawn(move || {
-        if let Err(e) = bring_up(&cfg, &modules) {
+        if let Err(e) = wait_interface(&cfg) {
             let _ = skyward_sys::kmsg(&format!("the WLAN is not warmed up: {e:#}"));
         }
     });
@@ -769,13 +780,12 @@ pub fn warm(cfg: &Config, modules: Vec<PathBuf>) {
     }
 }
 
-/// Load the driver where its interface is not there yet, and bring the
-/// interface up.
-fn bring_up(cfg: &Config, modules: &[PathBuf]) -> Result<()> {
-    // One at a time: the thread that warms the driver up as the recovery
-    // starts and the one that turns the WLAN on would otherwise load the
-    // same modules and wait on the same interface each their own way, and
-    // the one that turns it on would count its wait from its own start.
+/// Put the firmware in place, load the modules and write fs_ready. This
+/// runs on the caller's thread while the port is still off: the write must
+/// not be overtaken by the USB gadget coming up.
+fn load_driver(cfg: &Config, modules: &[PathBuf]) -> Result<()> {
+    // One at a time: the driver is loaded once whether the recovery warmed
+    // it at startup or the pages turn it on, and neither waits on the other.
     let _one_at_a_time = BRINGING_UP.lock().unwrap_or_else(|e| e.into_inner());
     let net = Path::new("/sys/class/net").join(&cfg.interface);
     if !net.exists() {
@@ -789,6 +799,14 @@ fn bring_up(cfg: &Config, modules: &[PathBuf]) -> Result<()> {
             fs::write(&w.path, &w.value).with_context(|| format!("write {} to {}", w.value, w.path))?;
         }
     }
+    Ok(())
+}
+
+/// Wait for the interface the driver made, and take it up once it answers.
+/// Safe to run on a thread: it touches no fs_ready state.
+fn wait_interface(cfg: &Config) -> Result<()> {
+    let _one_at_a_time = BRINGING_UP.lock().unwrap_or_else(|e| e.into_inner());
+    let net = Path::new("/sys/class/net").join(&cfg.interface);
     let until = Instant::now() + INTERFACE_WAIT;
     while !net.exists() {
         ensure!(Instant::now() < until, "the driver made no {} in {} seconds", cfg.interface, INTERFACE_WAIT.as_secs());
@@ -806,6 +824,14 @@ fn bring_up(cfg: &Config, modules: &[PathBuf]) -> Result<()> {
             Err(_) => thread::sleep(INTERFACE_POLL),
         }
     }
+}
+
+/// Load the driver where its interface is not there yet, and bring the
+/// interface up, for the pages that turn the WLAN on. The driver is usually
+/// loaded at startup already, so the fs_ready write is then skipped.
+fn bring_up(cfg: &Config, modules: &[PathBuf]) -> Result<()> {
+    load_driver(cfg, modules)?;
+    wait_interface(cfg)
 }
 
 /// Whether what the driver answered says it has the interface but is not
