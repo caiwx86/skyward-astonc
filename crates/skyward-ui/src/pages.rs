@@ -192,8 +192,15 @@ fn page(cx: &Ctx) -> Canvas {
 }
 
 /// A canvas tall enough for a scrolling page; [`fit`] trims it to the content.
+/// The phone draws a band at a time and holds only the rows of it, so the
+/// page may run as long as its list does; a whole-page draw, as tests and
+/// previews make, holds every row and keeps to a few screens.
 fn long_page(cx: &Ctx) -> Canvas {
-    sheet(cx, cx.t.m.h * 3, cx.t.pal.bg)
+    let h = match cx.band {
+        Some(_) => cx.t.m.h.saturating_mul(256),
+        None => cx.t.m.h * 3,
+    };
+    sheet(cx, h, cx.t.pal.bg)
 }
 
 /// How tall a long page whose content ends at `bottom` is: to the bottom
@@ -1036,7 +1043,7 @@ pub fn install(cx: &Ctx) -> Frame {
 /// list lets the user pick one for a system whose kernel says no KMI.
 pub fn kernelsu(cx: &Ctx) -> Frame {
     let (t, f, s, i, l) = (cx.t, cx.f, cx.state, cx.info, cx.state.lang);
-    let mut c = page(cx);
+    let mut c = long_page(cx);
     let mut out = Vec::new();
     let top = t.m.content_top;
     let title = l.pick(texts::install::PATCH_KERNELSU);
@@ -2466,7 +2473,7 @@ pub fn backup_job(cx: &Ctx) -> Frame {
 /// Tools for the experienced.
 pub fn advanced(cx: &Ctx) -> Frame {
     let (t, f, l) = (cx.t, cx.f, cx.state.lang);
-    let mut c = page(cx);
+    let mut c = long_page(cx);
     let top = t.m.content_top;
     let tools = widgets::list(&mut c, t, f, top, &[
         Row::new(l.pick(texts::page::FILES)).icon(BLUE, Icon::Folder),
@@ -2484,7 +2491,7 @@ pub fn advanced(cx: &Ctx) -> Frame {
         Action::Open(Screen::Logs),
         Action::Open(Screen::Update),
     ]);
-    Frame::new(t, c, out, l.pick(texts::page::ADVANCED), top)
+    Frame::new(t, fit(c, t, tools.bottom), out, l.pick(texts::page::ADVANCED), top)
 }
 
 /// Giving the data partition's files the SELinux labels the installed
@@ -2492,7 +2499,7 @@ pub fn advanced(cx: &Ctx) -> Frame {
 /// how far it has come, a way to stop it, and how it ended.
 pub fn relabel(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
-    let mut c = page(cx);
+    let mut c = long_page(cx);
     let mut out = Vec::new();
     let top = t.m.content_top;
     let title = l.pick(texts::page::RELABEL);
@@ -2509,7 +2516,7 @@ pub fn relabel(cx: &Ctx) -> Frame {
         let (label, danger) = confirm_label(Confirm::Relabel, cx.state);
         let track = widgets::confirm(&mut c, t, f, y + t.m.dp(24.0), label, danger, s.confirm);
         out.push(Hit { rect: track, action: Action::Confirm(Confirm::Relabel) });
-        return Frame::new(t, c, out, title, top);
+        return Frame::new(t, fit(c, t, track.y + track.h), out, title, top);
     };
     let repair = Verb::of(&crate::app::PartKind::Repair);
     let heading = match &job.outcome {
@@ -2523,13 +2530,14 @@ pub fn relabel(cx: &Ctx) -> Frame {
         (total, checked) => texts::relabel::checked(l, checked, total),
     };
     let y = widgets::progress_card(&mut c, t, f, top, &heading, &detail, Some(share(job.checked, job.total)));
-    match &job.outcome {
+    let bottom = match &job.outcome {
         None => {
             let label = l.pick(if job.stopping { texts::common::STOPPING } else { texts::common::STOP });
             let stop = widgets::list(&mut c, t, f, y + t.m.card_gap, &[Row::new(label).trail(Trail::None)]);
             if !job.stopping {
                 out.extend(hits(&stop.rows, &[Action::StopRelabel]));
             }
+            stop.bottom
         }
         Some(end) => {
             let changed = job.changed;
@@ -2542,9 +2550,10 @@ pub fn relabel(cx: &Ctx) -> Frame {
             let y = widgets::footnote(&mut c, t, f, y, &note);
             let finish = widgets::list(&mut c, t, f, y + t.m.card_gap, &[Row::new(l.pick(texts::common::DONE)).trail(Trail::None)]);
             out.extend(hits(&finish.rows, &[Action::Back]));
+            finish.bottom
         }
-    }
-    Frame { back: job.outcome.is_some(), ..Frame::new(t, c, out, title, top) }
+    };
+    Frame { back: job.outcome.is_some(), ..Frame::new(t, fit(c, t, bottom), out, title, top) }
 }
 
 /// The partitions whose filesystems can be repaired or made afresh as
@@ -3818,7 +3827,7 @@ pub fn clash(cx: &Ctx) -> Frame {
 pub fn delete_entries(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let n = s.ticked.as_ref().expect("the page asks about the entries ticked").len() as u64;
-    let mut c = page(cx);
+    let mut c = long_page(cx);
     let top = t.m.content_top;
     let facts = [(l.pick(texts::files::TICKED_ENTRIES), texts::files::line::items(l, n)), (l.pick(texts::common::LOCATION), s.files.path.clone())];
     let y = widgets::info_card(&mut c, t, f, top, &facts);
@@ -3826,7 +3835,7 @@ pub fn delete_entries(cx: &Ctx) -> Frame {
     let (label, danger) = confirm_label(Confirm::DeleteEntries, s);
     let track = widgets::confirm(&mut c, t, f, y + t.m.dp(24.0), label, danger, s.confirm);
     let out = vec![Hit { rect: track, action: Action::Confirm(Confirm::DeleteEntries) }];
-    Frame::new(t, c, out, l.pick(texts::files::DELETE), top)
+    Frame::new(t, fit(c, t, track.y + track.h), out, l.pick(texts::files::DELETE), top)
 }
 
 /// Copying, moving or deleting: how far it has come and a way to stop it,
@@ -3853,17 +3862,18 @@ pub fn file_job(cx: &Ctx) -> Frame {
         (Some((_, entries)), FileTask::Move { .. }) => (said::moved_items(l, entries.0, entries.1), share(entries)),
         (Some((_, entries)), FileTask::Delete { .. }) => (said::deleted_items(l, entries.0, entries.1), share(entries)),
     };
-    let mut c = page(cx);
+    let mut c = long_page(cx);
     let top = t.m.content_top;
     let y = widgets::progress_card(&mut c, t, f, top, &name, &detail, Some(done));
     let mut out = Vec::new();
-    match &job.outcome {
+    let bottom = match &job.outcome {
         None => {
             let label = l.pick(if job.stopping { texts::common::STOPPING } else { texts::common::STOP });
             let stop = widgets::list(&mut c, t, f, y + t.m.card_gap, &[Row::new(label).trail(Trail::None)]);
             if !job.stopping {
                 out.extend(hits(&stop.rows, &[Action::StopJob]));
             }
+            stop.bottom
         }
         Some(end) => {
             let why = match (end, &job.task) {
@@ -3891,8 +3901,9 @@ pub fn file_job(cx: &Ctx) -> Frame {
             let y = widgets::footnote(&mut c, t, f, y, &why);
             let finish = widgets::list(&mut c, t, f, y + t.m.card_gap, &[Row::new(l.pick(texts::common::DONE)).trail(Trail::None)]);
             out.extend(hits(&finish.rows, &[Action::Back]));
+            finish.bottom
         }
-    }
+    };
     let title = l.pick(match (&job.task, job.outcome.is_none()) {
         (FileTask::Copy { .. }, true) => said::COPYING,
         (FileTask::Copy { .. }, false) => said::COPY_INCOMPLETE,
@@ -3901,7 +3912,7 @@ pub fn file_job(cx: &Ctx) -> Frame {
         (FileTask::Delete { .. }, true) => said::DELETING,
         (FileTask::Delete { .. }, false) => said::DELETE_INCOMPLETE,
     });
-    Frame { back: job.outcome.is_some(), ..Frame::new(t, c, out, title, top) }
+    Frame { back: job.outcome.is_some(), ..Frame::new(t, fit(c, t, bottom), out, title, top) }
 }
 
 /// A shell on a terminal: the screen it writes, the keys a phone keyboard
@@ -3989,14 +4000,14 @@ pub fn editor_menu(t: &Theme, f: &Fonts, s: &State) -> Menu {
 pub fn unsaved(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let ed = s.editor.as_ref().expect("the page asks about the file the editor shows");
-    let mut c = page(cx);
+    let mut c = long_page(cx);
     let top = t.m.content_top;
     let y = widgets::paragraph(&mut c, t, f, top, &texts::editor::unsaved(l, editor::name(&ed.path)));
     use texts::editor as said;
     let rows = [(said::SAVE, said::SAVE_NOTE), (said::DISCARD, said::DISCARD_NOTE)].map(|(title, note)| Row::new(l.pick(title)).subtitle(l.pick(note)));
     let list = widgets::list(&mut c, t, f, y + t.m.dp(12.0), &rows);
     let out = hits(&list.rows, &[Action::LeaveEditor { save: true }, Action::LeaveEditor { save: false }]);
-    Frame::new(t, c, out, l.pick(said::UNSAVED_TITLE), top)
+    Frame::new(t, fit(c, t, list.bottom), out, l.pick(said::UNSAVED_TITLE), top)
 }
 
 /// The languages the pages speak, each named in itself, to speak another.
@@ -4164,22 +4175,22 @@ pub fn font_license(cx: &Ctx) -> Frame {
 /// While an update is in flight the slot stays as the update set it.
 pub fn slot(cx: &Ctx) -> Frame {
     let (t, f, s, i, l) = (cx.t, cx.f, cx.state, cx.info, cx.state.lang);
-    let mut c = page(cx);
+    let mut c = long_page(cx);
     let mut out = Vec::new();
     let top = t.m.content_top;
     let title = l.pick(texts::slot::BOOT_SLOT);
     let Some(current) = i.slot else {
-        widgets::list(&mut c, t, f, top, &[Row::new(l.pick(texts::slot::NO_SLOTS)).trail(Trail::None)]);
-        return Frame::new(t, c, out, title, top);
+        let list = widgets::list(&mut c, t, f, top, &[Row::new(l.pick(texts::slot::NO_SLOTS)).trail(Trail::None)]);
+        return Frame::new(t, fit(c, t, list.bottom), out, title, top);
     };
     let slots = match &s.boot_slots {
         Some(Ok(slots)) => *slots,
         Some(Err(why)) => {
             let list = widgets::list(&mut c, t, f, top, &[Row::new(l.pick(texts::slot::UNREADABLE)).trail(Trail::None)]);
-            widgets::footnote(&mut c, t, f, list.bottom, why);
-            return Frame::new(t, c, out, title, top);
+            let y = widgets::footnote(&mut c, t, f, list.bottom, why);
+            return Frame::new(t, fit(c, t, y), out, title, top);
         }
-        None => return Frame::new(t, c, out, title, top),
+        None => return Frame::new(t, fit(c, t, top), out, title, top),
     };
     let chosen = s.next_slot.unwrap_or(slots.active);
     let y = widgets::section_first(&mut c, t, f, top, l.pick(texts::reboot::NEXT_BOOT));
@@ -4200,14 +4211,14 @@ pub fn slot(cx: &Ctx) -> Frame {
     let list = widgets::list(&mut c, t, f, y, &rows);
     out.extend(hits(&list.rows, &[Slot::A, Slot::B].map(Action::PickSlot)));
     if let Some(note) = fmt::snapshot_slot_note(l, &i.snapshot) {
-        widgets::footnote(&mut c, t, f, list.bottom, note);
-        return Frame::new(t, c, out, title, top);
+        let y = widgets::footnote(&mut c, t, f, list.bottom, note);
+        return Frame::new(t, fit(c, t, y), out, title, top);
     }
     let y = widgets::footnote(&mut c, t, f, list.bottom, l.pick(texts::slot::SWITCH_NOTE));
     let (label, danger) = confirm_label(Confirm::Slot, cx.state);
     let track = widgets::confirm(&mut c, t, f, y + t.m.dp(24.0), label, danger, s.confirm);
     out.push(Hit { rect: track, action: Action::Confirm(Confirm::Slot) });
-    Frame::new(t, c, out, title, top)
+    Frame::new(t, fit(c, t, track.y + track.h), out, title, top)
 }
 
 /// The two systems as big cards one over the other, laid out as the boot
@@ -4339,7 +4350,7 @@ pub fn systems(cx: &Ctx) -> Frame {
 /// keys and lit where they are.
 pub fn fastboot(cx: &Ctx) -> Frame {
     let (t, f, s, i, l) = (cx.t, cx.f, cx.state, cx.info, cx.state.lang);
-    let mut c = page(cx);
+    let mut c = long_page(cx);
     let top = t.m.content_top;
     let running = l.pick(if s.fastboot.running { texts::fastboot::RUNNING } else { texts::fastboot::NOT_RUNNING });
     let link = l.pick(match s.fastboot.link {
@@ -4364,8 +4375,8 @@ pub fn fastboot(cx: &Ctx) -> Frame {
     let choices = widgets::list(&mut c, t, f, y, &rows);
     let actions: Vec<Action> = FASTBOOT_CHOICES.iter().map(|&(_, action)| action).collect();
     let out = hits(&choices.rows, &actions);
-    widgets::footnote(&mut c, t, f, choices.bottom, l.pick(texts::fastboot::KEYS));
-    Frame { back: false, ..Frame::new(t, c, out, "Fastboot", top) }
+    let y = widgets::footnote(&mut c, t, f, choices.bottom, l.pick(texts::fastboot::KEYS));
+    Frame { back: false, ..Frame::new(t, fit(c, t, y), out, "Fastboot", top) }
 }
 
 /// Where to go once what the system asked for has stopped or cannot be
@@ -4483,7 +4494,7 @@ pub fn erase(cx: &Ctx) -> Frame {
 /// factory reset page.
 pub fn cant_start(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
-    let mut c = page(cx);
+    let mut c = long_page(cx);
     let mut out = Vec::new();
     let top = t.m.content_top;
     let mut y = widgets::paragraph(&mut c, t, f, top, l.pick(texts::cant_start::WHAT));
@@ -4498,14 +4509,14 @@ pub fn cant_start(cx: &Ctx) -> Frame {
     ];
     let choices = widgets::list(&mut c, t, f, y, &rows);
     out.extend(hits(&choices.rows, &[Action::RebootTo(Target::System), Action::Dismiss, Action::Open(Screen::FactoryReset)]));
-    Frame { back: false, ..Frame::new(t, c, out, l.pick(texts::cant_start::TITLE), top) }
+    Frame { back: false, ..Frame::new(t, fit(c, t, choices.bottom), out, l.pick(texts::cant_start::TITLE), top) }
 }
 
 /// Something the system asked of the recovery that it does not do: what
 /// was asked, and where to go instead.
 pub fn unhandled(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
-    let mut c = page(cx);
+    let mut c = long_page(cx);
     let mut out = Vec::new();
     let top = t.m.content_top;
     let mut items = vec![(l.pick(texts::unhandled::REQUEST), s.asked.unhandled.clone().unwrap_or_default())];
@@ -4515,8 +4526,8 @@ pub fn unhandled(cx: &Ctx) -> Frame {
     let y = widgets::info_card(&mut c, t, f, top, &items);
     let y = widgets::footnote(&mut c, t, f, y, l.pick(texts::unhandled::NOTE));
     let y = widgets::section(&mut c, t, f, y, l.pick(texts::common::ACTIONS));
-    afterwards(&mut c, t, f, l, y, true, &mut out);
-    Frame { back: false, ..Frame::new(t, c, out, l.pick(texts::unhandled::TITLE), top) }
+    let y = afterwards(&mut c, t, f, l, y, true, &mut out);
+    Frame { back: false, ..Frame::new(t, fit(c, t, y), out, l.pick(texts::unhandled::TITLE), top) }
 }
 
 #[cfg(test)]

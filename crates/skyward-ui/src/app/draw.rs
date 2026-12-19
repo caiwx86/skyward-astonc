@@ -1046,4 +1046,60 @@ mod tests {
         assert!(app.morph.is_none());
         assert_eq!(top(&screen), Some(home.ceil()));
     }
+
+    #[test]
+    fn the_kernelsu_page_runs_past_one_screen_and_reaches_its_last_kernel() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::KernelSu, W, H, PPD);
+        app.state.kernelsu_kmis = (0..9).map(|k| format!("android{k}-5.15")).collect();
+        app.refresh();
+        let (height, last) = {
+            let fr = app.frame(&f, &i);
+            let last = fr.hits.iter().find(|h| h.action == Action::KernelSuKmi(9)).expect("the last kernel is listed").rect;
+            (fr.canvas.h, last)
+        };
+        assert!(height > H, "the slots and kernels run past one screen: {height}");
+        assert!(last.y + last.h <= height as f32, "the last row lies on the page: {} of {height}", last.y + last.h);
+        let max = app.max_scroll();
+        assert_eq!(height as f32, max + H as f32, "the page scrolls to the end of its content");
+        assert!(last.y + last.h <= max + H as f32, "scrolled to the end the last row is whole on screen");
+        assert!(last.y + last.h > max, "the last row is in the last screen");
+    }
+
+    #[test]
+    fn the_modules_page_is_as_tall_as_its_cards_and_reaches_the_last() {
+        use skyward_root::{Installed, Module, Solution, Store};
+        let (f, i) = (fonts(), info());
+        let modules: Vec<Module> = (0..40)
+            .map(|k| Module {
+                id: format!("m{k}"),
+                name: format!("Module {k}"),
+                description: Some("What this module does, long enough to wrap onto a line of its card.".into()),
+                ..Module::default()
+            })
+            .collect();
+        let mut app = App::new(Screen::Modules, W, H, PPD);
+        app.set_modules(Ok(Store {
+            installed: Some(Installed { solution: Solution::Magisk, version: Some("27.0".into()), version_code: Some(27000) }),
+            modules,
+        }));
+        let (height, last) = {
+            let fr = app.frame(&f, &i);
+            let last = fr
+                .hits
+                .iter()
+                .filter_map(|h| match h.action {
+                    Action::ModuleServed(k) => Some((k, h.rect)),
+                    _ => None,
+                })
+                .max_by_key(|&(k, _)| k)
+                .expect("the cards are listed");
+            (fr.canvas.h, last)
+        };
+        assert!(height > H * 3, "forty cards run well past the old three screens: {height}");
+        assert!(last.0 == 39, "every card has its switch");
+        assert!(last.1.y + last.1.h <= height as f32, "the last card is on the page");
+        let max = app.max_scroll();
+        assert!(last.1.y + last.1.h <= max + H as f32, "scrolled to the end the last card is whole on screen");
+    }
 }
