@@ -1,5 +1,6 @@
 use crate::token::Token;
 use anyhow::{Context, Result};
+use std::sync::atomic::{AtomicBool, Ordering};
 use skyward_binder::driver::{Binder, Handle};
 use skyward_binder::parcel::Parcel;
 use skyward_binder::{service, status};
@@ -40,9 +41,8 @@ const BLOCK_MODE_GCM: i32 = 32;
 const PADDING_NONE: i32 = 1;
 
 /// What a key parameter is tagged with. The high bits say which kind of
-/// value follows, which is why the numbers look arbitrary. A purpose is
-/// not one: the method carries that itself, and the copies some builds
-/// reject, ColorOS 16's upgradeKey among them, are left out.
+/// value follows, which is why the numbers look arbitrary.
+const TAG_PURPOSE: i32 = 536_870_913;
 const TAG_BLOCK_MODE: i32 = 536_870_916;
 const TAG_PADDING: i32 = 536_870_918;
 const TAG_MAC_LENGTH: i32 = 805_307_371;
@@ -58,6 +58,19 @@ const TAG_BOOT_PATCHLEVEL: u32 = 805_307_087;
 
 /// Which arm of a parameter's value is used.
 const VALUE_PADDING_MODE: i32 = 3;
+const VALUE_KEY_PURPOSE: i32 = 7;
+
+/// Whether gcm_params names Tag::PURPOSE as a key parameter. It did until
+/// ColorOS16 support, and ColorOS17 works with it; ColorOS16's upgradeKey
+/// rejects the parameter with INVALID_ARGUMENT. `set_android_release`
+/// sets this from the installed system's release.
+static WITH_PURPOSE: AtomicBool = AtomicBool::new(true);
+
+/// Choose the KeyMint AES-GCM parameter form for the installed release.
+pub fn set_android_release(release: &str) {
+    let android16 = release.split('.').next() == Some("16");
+    WITH_PURPOSE.store(!android16, Ordering::Relaxed);
+}
 const VALUE_INTEGER: i32 = 11;
 const VALUE_BLOB: i32 = 14;
 const VALUE_BLOCK_MODE: i32 = 2;
@@ -301,11 +314,11 @@ impl<'a> KeyMint<'a> {
     /// named at all, so naming an empty one leaves it unable to unwrap a
     /// key that was made bound to nothing.
     fn gcm_params(call: &mut Parcel, app_id: &[u8], nonce: &[u8]) {
-        // The operation's purpose is the method's own argument, not a key
-        // parameter. keystore2 leaves it out of the operation parameters;
-        // some builds refuse an upgrade carrying a Tag::PURPOSE (ColorOS 16
-        // returns INVALID_ARGUMENT).
-        call.i32(if app_id.is_empty() { 4 } else { 5 });
+        let with_purpose = WITH_PURPOSE.load(Ordering::Relaxed);
+        // ColorOS16's upgradeKey refuses Tag::PURPOSE with INVALID_ARGUMENT;
+        // the purpose is the method's own argument there. ColorOS17 works
+        // with the parameter and did before ColorOS16 support was added.
+        call.i32(if app_id.is_empty() { 4 + i32::from(with_purpose) } else { 5 + i32::from(with_purpose) });
         parameter(call, TAG_BLOCK_MODE, Value::Enum(VALUE_BLOCK_MODE, BLOCK_MODE_GCM));
         parameter(call, TAG_PADDING, Value::Enum(VALUE_PADDING_MODE, PADDING_NONE));
         parameter(call, TAG_MAC_LENGTH, Value::Integer(128));
@@ -313,6 +326,9 @@ impl<'a> KeyMint<'a> {
             parameter(call, TAG_APPLICATION_ID, Value::Blob(app_id));
         }
         parameter(call, TAG_NONCE, Value::Blob(nonce));
+        if with_purpose {
+            parameter(call, TAG_PURPOSE, Value::Enum(VALUE_KEY_PURPOSE, PURPOSE_DECRYPT));
+        }
     }
 
     /// Open a decryption with the key service and keep hold of it.

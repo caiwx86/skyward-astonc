@@ -9,7 +9,7 @@
 //! section does before it reads the descriptions.
 
 use crate::phone::{Happens, Phone, DESCRIBING, STARTING};
-use crate::secure::{libraries_of, Started};
+use crate::secure::{coloros16, libraries_of, Started};
 use anyhow::{bail, ensure, Context, Result};
 use skyward_config::Service;
 
@@ -106,7 +106,7 @@ fn run(phone: &Phone, command: &[String]) -> Result<Started> {
     let service = Service {
         path: phone.started_from(&program[0]),
         args: program[1..].to_vec(),
-        libraries: libraries_of(&program[0], phone.bundle.as_deref()),
+        libraries: libraries_of(&program[0], phone.bundle.as_deref(), coloros16(phone)),
         oneshot: true,
         ready_property: None,
         ready_service: None,

@@ -165,12 +165,25 @@ fn describe_hardware(wanted: &[String]) -> Result<String> {
 /// need no bundle has none to open.
 pub fn libraries() -> Result<Option<PathBuf>> {
     let Some(version) = skyward_sys::prop(VENDOR_INTERFACE) else { return Ok(None) };
-    // Mount the ART bundle for an absolute-path libc++.so lookup; its folder
-    // must not join LD_LIBRARY_PATH, or it shadows the vndk's libbase.
-    if let Err(e) = bundle(ART_BUNDLE) {
+    // ColorOS16 only: mount the ART bundle for an absolute-path libc++.so
+    // lookup; its folder must not join LD_LIBRARY_PATH, or it shadows the
+    // vndk's libbase. ColorOS17's hwservicemanager works with its own libs.
+    if coloros16() && let Err(e) = bundle(ART_BUNDLE) {
         let _ = skyward_sys::kmsg(&format!("the ART bundle is not open: {e:#}"));
     }
     Ok(bundle(&format!("com.android.vndk.v{version}"))?.map(|at| at.join(BUNDLE_LIBS)))
+}
+
+/// Whether the installed system is ColorOS 16 (Android 16). The ColorOS 16
+/// hwservicemanager needs workarounds (ART libc++ and HIDL list polling);
+/// ColorOS 17's works without them, as it did before that support was added.
+pub(crate) fn coloros16() -> bool {
+    static ONCE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ONCE.get_or_init(|| {
+        let Some(slot) = skyward_vab::current_slot().ok().flatten() else { return false };
+        let Ok(props) = skyward_info::installed_props(slot) else { return false };
+        props.get("ro.build.version.release").is_some_and(|release| release.split('.').next() == Some("16"))
+    })
 }
 
 /// Open the bundle of this name where it lies, and give where it is. A

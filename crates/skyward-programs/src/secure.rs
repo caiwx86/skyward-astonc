@@ -117,7 +117,7 @@ const SHARED_LIBRARIES: [&str; 2] = ["/mnt/system/system/lib64", "/mnt/system/sy
 /// the installed system's. The bundle comes before those: the installed
 /// system carries libraries under the names of the bundle's, built for its
 /// own programs.
-pub(crate) fn libraries_of(path: &str, bundle: Option<&Path>) -> Vec<String> {
+pub(crate) fn libraries_of(path: &str, bundle: Option<&Path>, coloros16: bool) -> Vec<String> {
     let (own, shared): (&[&str], &[&str]) = match path.split('/').nth(1) {
         Some("vendor") => (&VENDOR_LIBRARIES, &SHARED_LIBRARIES),
         Some("odm") => (&ODM_LIBRARIES, &SHARED_LIBRARIES),
@@ -128,13 +128,14 @@ pub(crate) fn libraries_of(path: &str, bundle: Option<&Path>) -> Vec<String> {
     // bundle's libc++.so does. Where the ART bundle is open, `started`
     // sets LD_PRELOAD to its libc++.so (above). If not, fall back to the
     // installed system's compatibility libc++ folder before the bundle.
-    let extra: Vec<String> = match path.ends_with("/hwservicemanager") && !Path::new(ART_LIBCPP).is_file() {
-        true => ["/mnt/system/system/etc/compatible/com.android.art/lib64"]
+    let extra: Vec<String> = if coloros16 && path.ends_with("/hwservicemanager") && !Path::new(ART_LIBCPP).is_file() {
+        ["/mnt/system/system/etc/compatible/com.android.art/lib64"]
             .into_iter()
             .filter(|dir| Path::new(dir).is_dir())
             .map(str::to_string)
-            .collect(),
-        false => Vec::new(),
+            .collect()
+    } else {
+        Vec::new()
     };
     let bundle = bundle.map(|dir| dir.to_string_lossy().into_owned());
     own.iter().map(|l| l.to_string()).chain(extra).chain(bundle).chain(shared.iter().map(|l| l.to_string())).collect()
@@ -418,6 +419,13 @@ fn one<'a>(phone: &Phone, what: &str, candidates: Vec<&'a Program>) -> Result<Op
 /// the libraries of its partition. It is kept running whatever its script
 /// says of starting it once: what a recovery starts it for is the service
 /// it registers.
+/// Whether the installed system this Phone is read from is ColorOS 16.
+/// Its hwservicemanager alone needs the ART libc++ workaround below; on
+/// ColorOS 17 the stock library path works and must be left as it was.
+pub(crate) fn coloros16(phone: &Phone) -> bool {
+    phone.properties.get("ro.build.version.release").is_some_and(|release| release.split('.').next() == Some("16"))
+}
+
 fn started(phone: &Phone, program: &Program, ready: Ready, registers: Vec<String>) -> Started {
     let (ready_property, ready_service, ready_hardware_service) = match ready {
         Ready::Nothing => (None, None, None),
@@ -428,7 +436,7 @@ fn started(phone: &Phone, program: &Program, ready: Ready, registers: Vec<String
     let service = Service {
         path: phone.started_from(&program.path),
         args: program.args.clone(),
-        libraries: libraries_of(&program.path, phone.bundle.as_deref()),
+        libraries: libraries_of(&program.path, phone.bundle.as_deref(), coloros16(phone)),
         oneshot: false,
         ready_property,
         ready_service,
@@ -440,7 +448,7 @@ fn started(phone: &Phone, program: &Program, ready: Ready, registers: Vec<String
         capabilities: program.capabilities.clone().unwrap_or_default(),
     };
     let mut environment = program.environment.clone();
-    if program.path.ends_with("/hwservicemanager") && Path::new(ART_LIBCPP).is_file() {
+    if coloros16(phone) && program.path.ends_with("/hwservicemanager") && Path::new(ART_LIBCPP).is_file() {
         environment.push(("LD_PRELOAD".to_string(), ART_LIBCPP.to_string()));
     }
     Started { service, sockets: program.sockets.clone(), environment, anew: false }
