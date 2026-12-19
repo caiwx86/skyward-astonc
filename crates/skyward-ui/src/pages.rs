@@ -1,7 +1,7 @@
 use crate::app::{
     Action, BackupAt, BackupEnd, BackupField, BackupJob, Check, ClashChoice, Confirm, Damage, Data, Dock, DownloadEnd, EraseStop, Field, FileKind,
     FileOp, FileTask, Fold, Folder, Frame, FsAction, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, Keep, Keys, LeftOut, LeftOutWhy, Log,
-    Menu, Missing, ModuleStage, Part, Pick, Place, Region, Rows,
+    Menu, Missing, ModuleStage, NetField, Part, Pick, Place, Region, Rows,
     Screen, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, Switch, SystemsWork, Target, UsbDrive, UsbLink, Wanted, Wipe,
     ADDABLE, BACKUP_PARTS, DATA_PART, DATA_PARTITION, DOWNLOADS, FASTBOOT_CHOICES, LOGS, MEDIA_PART, SCREEN_OFF, TARGETS, TIME_ZONES, UTC, WIPES, installs, listed, slider_place, starting,
 };
@@ -124,6 +124,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::WlanAdd => wlan_add(cx),
         Screen::Network => network(cx),
         Screen::NetworkUrl => network_url(cx),
+        Screen::NetworkField => network_field(cx),
     }
 }
 
@@ -4541,6 +4542,21 @@ pub fn network(cx: &Ctx) -> Frame {
     let switch = widgets::list(&mut c, t, f, top, &[Row::new(l.pick(texts::network::SERVERS)).trail(Trail::Switch(n.on))]);
     out.extend(hits(&switch.rows, &[Action::Toggle(Switch::NetTools)]));
     let mut y = switch.bottom + t.m.card_gap;
+    // The words can be typed before the switch is turned on, and are shown
+    // as they stand so a computer can be told them without copying a screen.
+    let (user, password, pin) = (s.net_user.to_string(), s.net_password.to_string(), s.net_pin.to_string());
+    let words = widgets::list(&mut c, t, f, y, &[
+        Row::new(l.pick(texts::network::USER)).trail(Trail::Text(&user)),
+        Row::new(l.pick(texts::network::PASSWORD)).trail(Trail::Text(&password)),
+        Row::new(l.pick(texts::network::PIN)).trail(Trail::Text(&pin)),
+    ]);
+    out.extend(hits(&words.rows, &[
+        Action::EditNetField(NetField::User),
+        Action::EditNetField(NetField::Password),
+        Action::EditNetField(NetField::Pin),
+    ]));
+    y = words.bottom + t.m.card_gap;
+    y = widgets::footnote(&mut c, t, f, y, l.pick(texts::network::WORDS_HINT));
     let address = n.address.clone().unwrap_or_default();
     if n.on {
         let ftp = format!("{address}:{}", skyward_net::serve::FTP_PORT);
@@ -4552,9 +4568,6 @@ pub fn network(cx: &Ctx) -> Frame {
             Row::new(l.pick(texts::network::FTP)).trail(Trail::Text(&ftp)),
             Row::new(l.pick(texts::network::HTTP)).trail(Trail::Text(&http)),
             Row::new(l.pick(texts::network::ADB)).trail(Trail::Text(&adb)),
-            Row::new(l.pick(texts::network::USER)).trail(Trail::Text(&n.user)),
-            Row::new(l.pick(texts::network::PASSWORD)).trail(Trail::Text(&n.password)),
-            Row::new(l.pick(texts::network::PIN)).trail(Trail::Text(&n.pin)),
             Row::new(l.pick(texts::network::LEFT)).trail(Trail::Text(&left)),
         ]);
         y = info.bottom + t.m.card_gap;
@@ -4602,6 +4615,25 @@ pub fn network_url(cx: &Ctx) -> Frame {
     widgets::footnote(&mut c, t, f, field.bottom, l.pick(texts::network::HINT));
     keyboard_hits(&mut c, t, f, s, l.pick(texts::network::DOWNLOADING), &mut out);
     Frame { caret: Some(field.caret), ..Frame::new(t, c, out, l.pick(texts::page::NETWORK_URL), top) }
+}
+
+/// Where one of the words the servers ask for is typed on the screen's
+/// own keyboard.
+pub fn network_field(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = page(cx);
+    let mut out = Vec::new();
+    let top = t.m.content_top;
+    let (title, line) = match s.net_field {
+        NetField::User => (l.pick(texts::network::USER), &s.net_user),
+        NetField::Password => (l.pick(texts::network::PASSWORD), &s.net_password),
+        NetField::Pin => (l.pick(texts::network::PIN), &s.net_pin),
+    };
+    let y = widgets::section_first(&mut c, t, f, top, title);
+    let field = widgets::text_field(&mut c, t, f, y, line, false);
+    widgets::footnote(&mut c, t, f, field.bottom, l.pick(texts::network::EDIT_HINT));
+    keyboard_hits(&mut c, t, f, s, l.pick(texts::network::SAVE), &mut out);
+    Frame { caret: Some(field.caret), ..Frame::new(t, c, out, l.pick(texts::page::NETWORK_FIELD), top) }
 }
 
 #[cfg(test)]

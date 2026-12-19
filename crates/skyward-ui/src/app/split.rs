@@ -38,7 +38,8 @@ pub(super) fn sidebar_section(screen: Screen, of_restore: bool) -> Option<Screen
         | Screen::PartWork
         | Screen::Logs
         | Screen::Network
-        | Screen::NetworkUrl => Some(Screen::Advanced),
+        | Screen::NetworkUrl
+        | Screen::NetworkField => Some(Screen::Advanced),
         Screen::Settings
         | Screen::ScreenOff
         | Screen::Language

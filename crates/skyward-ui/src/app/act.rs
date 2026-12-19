@@ -503,6 +503,10 @@ impl App {
             }
             // A key let go once the screen lock takes nothing types nothing.
             Action::NetLogs => return vec![Effect::NetLogs],
+            Action::EditNetField(field) => {
+                self.state.net_field = field;
+                return self.act(Action::Open(Screen::NetworkField), now);
+            }
             Action::NetDownload => {
                 let url = self.state.net_url.to_string();
                 let _ = self.back(now);
@@ -804,6 +808,11 @@ impl App {
         Some(match self.screen() {
             Screen::Search => &mut self.state.search,
             Screen::NetworkUrl => &mut self.state.net_url,
+            Screen::NetworkField => match self.state.net_field {
+                NetField::User => &mut self.state.net_user,
+                NetField::Password => &mut self.state.net_password,
+                NetField::Pin => &mut self.state.net_pin,
+            },
             Screen::Editor => return self.state.editor.as_mut().and_then(Editor::bar_field),
             Screen::Rename | Screen::NewFolder | Screen::NewFile => &mut self.state.new_name,
             Screen::WlanPassword => &mut self.state.password,
@@ -964,6 +973,14 @@ impl App {
                         let mut fx = self.back(now);
                         fx.push(Effect::NetDownload(url));
                         return fx;
+                    }
+                }
+                Screen::NetworkField => {
+                    let empty = self.typing().is_some_and(|line| line.to_string().trim().is_empty());
+                    if empty {
+                        self.say(l.pick(texts::network::ENTER_WORD), now)
+                    } else {
+                        return self.back(now);
                     }
                 }
                 other => unreachable!("{other:?} shows no keyboard"),

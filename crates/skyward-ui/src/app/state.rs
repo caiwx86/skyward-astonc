@@ -175,6 +175,12 @@ pub struct State {
     pub code: String,
     /// The URL typed on the network page's own page.
     pub net_url: Line,
+    /// The words the servers ask for, typed on the keyboard page.
+    pub net_user: Line,
+    pub net_password: Line,
+    pub net_pin: Line,
+    /// Which of them the keyboard page is editing.
+    pub net_field: NetField,
     /// What the network tools page shows of the servers and download.
     pub network: NetworkState,
     /// Whether a computer may only read the shared folder.
@@ -384,6 +390,10 @@ impl Default for State {
             data: Data::Closed,
             code: String::new(),
             net_url: Line::default(),
+            net_user: Line::from(skyward_net::serve::DEFAULT_USER),
+            net_password: Line::from(skyward_net::serve::DEFAULT_PASSWORD),
+            net_pin: Line::from(skyward_net::serve::DEFAULT_PIN),
+            net_field: NetField::default(),
             network: NetworkState::default(),
             net_read_only: false,
             turned_down: None,

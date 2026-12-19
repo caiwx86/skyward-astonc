@@ -2,10 +2,9 @@
 //! no cable can read the phone's files, take its logs away, or open a shell.
 //!
 //! All three listen only while their switch is on, and only while the WLAN
-//! has an address. Each asks for a word the pages show when they are turned
-//! on: a one-time account for FTP, and a six-digit PIN for the HTTP writes
-//! and the wireless adb. Nothing here trusts a network by itself: a computer
-//! has to have been given the word by someone who can see the screen.
+//! has an address. Each asks for the account and the PIN the pages let the
+//! user type, with a plain default until they do. Nothing here trusts a
+//! network by itself: a computer has to have been given those words.
 
 use anyhow::{ensure, Context, Result};
 use std::collections::{HashMap, VecDeque};
@@ -28,6 +27,13 @@ pub const ADB_PORT: u16 = 5555;
 
 /// How long a turned-on bundle stays on before it takes itself off.
 pub const LIFETIME: Duration = Duration::from_secs(10 * 60);
+
+/// The words the pages start with until the user types their own. They are
+/// plain on purpose: the servers live ten minutes on a WLAN the user chose,
+/// and a screen nobody has to copy random words off is worth more here.
+pub const DEFAULT_USER: &str = "skyward";
+pub const DEFAULT_PASSWORD: &str = "123";
+pub const DEFAULT_PIN: &str = "123456";
 
 /// What the servers share: the word each asks for, what they may show and
 /// change, and how long they are allowed to do it.
@@ -127,13 +133,17 @@ pub struct Words {
     pub adb_port: u16,
 }
 
-/// What to open the servers with.
+/// What to open the servers with. The words are the ones the pages let
+/// the user set: a plain default until they type their own.
 pub struct Options {
     pub root: PathBuf,
     pub logs: PathBuf,
     pub address: Ipv4Addr,
     pub read_only: bool,
     pub lifetime: Duration,
+    pub user: String,
+    pub password: String,
+    pub pin: String,
 }
 
 /// The servers on their threads, and the one flag that takes them all off.
@@ -148,7 +158,7 @@ impl Bundle {
     /// Open the three listeners and let each take its own connections.
     pub fn start(options: Options) -> Result<Bundle> {
         ensure!(options.root.is_dir(), "{} is not a folder to share", options.root.display());
-        let (user, password, pin) = words()?;
+        let (user, password, pin) = (options.user, options.password, options.pin);
         let gate = Arc::new(Gate {
             user: user.clone(),
             password: password.clone(),
@@ -251,21 +261,6 @@ fn serve(listener: TcpListener, gate: Arc<Gate>, stop: Arc<AtomicBool>, kind: Ki
 /// recovery's own log keeps what it writes to stderr.
 pub(crate) fn note(line: &str) {
     eprintln!("the network servers: {line}");
-}
-
-/// Words a computer is asked for, different at every start, from the
-/// kernel's own randomness where it has it and the clock elsewhere.
-fn words() -> Result<(String, String, String)> {
-    let mut bytes = [0u8; 16];
-    File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(&mut bytes))
-        .unwrap_or_else(|_| {
-            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
-            bytes.copy_from_slice(&now.to_le_bytes());
-        });
-    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    let pin = bytes[..3].iter().fold(0u32, |n, b| (n << 8) | *b as u32) % 1_000_000;
-    Ok((format!("skyward{}", &hex[..6]), hex[6..18].into(), format!("{pin:06}")))
 }
 
 /// One FTP conversation, on the control connection the client opened, with
@@ -853,12 +848,11 @@ mod tests {
     }
 
     #[test]
-    fn words_differ_from_one_start_to_another() {
-        let (user, pass, pin) = words().unwrap();
-        assert!(user.starts_with("skyward") && user.len() == 13);
-        assert_eq!(pass.len(), 12);
-        assert_eq!(pin.len(), 6);
-        assert!(pin.bytes().all(|b| b.is_ascii_digit()));
+    fn the_default_words_are_plain_and_the_pin_is_digits() {
+        assert_eq!(DEFAULT_USER, "skyward");
+        assert_eq!(DEFAULT_PASSWORD, "123");
+        assert_eq!(DEFAULT_PIN.len(), 6);
+        assert!(DEFAULT_PIN.bytes().all(|b| b.is_ascii_digit()));
     }
 
     #[test]

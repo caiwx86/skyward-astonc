@@ -52,8 +52,9 @@ impl NetTools {
         NetTools { bundle: None, read_only: false, shown: None, download: None }
     }
 
-    /// Turn the three servers on for the address the WLAN gave.
-    pub fn start(&mut self, address: Ipv4Addr, read_only: bool) -> Result<Words> {
+    /// Turn the three servers on for the address the WLAN gave, with the
+    /// account the pages let the user type.
+    pub fn start(&mut self, address: Ipv4Addr, read_only: bool, user: String, password: String, pin: String) -> Result<Words> {
         ensure!(self.bundle.is_none(), "the network servers are on already");
         fs::create_dir_all(LOGS).with_context(|| format!("make {LOGS}"))?;
         ensure!(Path::new(SHARED).is_dir(), "internal storage is not open yet");
@@ -63,6 +64,9 @@ impl NetTools {
             address,
             read_only,
             lifetime: serve::LIFETIME,
+            user,
+            password,
+            pin,
         })?;
         let words = bundle.words.clone();
         self.bundle = Some(bundle);

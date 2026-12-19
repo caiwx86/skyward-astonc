@@ -3918,7 +3918,10 @@ impl Pages<'_> {
             return Ok(());
         };
         let read_only = self.app.state.net_read_only;
-        match self.nettools.start(address, read_only) {
+        let user = self.app.state.net_user.to_string();
+        let password = self.app.state.net_password.to_string();
+        let pin = self.app.state.net_pin.to_string();
+        match self.nettools.start(address, read_only, user, password, pin) {
             Ok(words) => skyward_sys::kmsg(&format!("the network servers are on at {address}:{} for {}", words.ftp_port, words.user))?,
             Err(e) => {
                 self.app.report(&format!("{e:#}"), now);

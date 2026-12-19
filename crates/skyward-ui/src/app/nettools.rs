@@ -20,6 +20,15 @@ pub struct NetworkState {
     pub download: Option<NetDownload>,
 }
 
+/// Which of the three words the keyboard page is editing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NetField {
+    #[default]
+    User,
+    Password,
+    Pin,
+}
+
 /// One download from a URL, as the page shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NetDownload {

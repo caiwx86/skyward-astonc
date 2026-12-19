@@ -37,11 +37,16 @@ fn a_computer_can_use_the_servers_with_the_words_the_pages_show() {
         address: Ipv4Addr::LOCALHOST,
         read_only: false,
         lifetime: Duration::from_secs(120),
+        user: "skyward".into(),
+        password: "123".into(),
+        pin: "123456".into(),
     })
     .unwrap();
     let w = bundle.words.clone();
     assert_eq!(w.address, Ipv4Addr::LOCALHOST);
-    assert!(w.user.starts_with("skyward"));
+    assert_eq!(w.user, "skyward");
+    assert_eq!(w.password, "123");
+    assert_eq!(w.pin, "123456");
 
     // FTP: log in, get a passive data port, list, read and write.
     let mut control = TcpStream::connect(("127.0.0.1", FTP_PORT)).unwrap();
@@ -204,6 +209,9 @@ fn a_computer_can_use_the_servers_with_the_words_the_pages_show() {
         address: Ipv4Addr::LOCALHOST,
         read_only: true,
         lifetime: Duration::from_secs(60),
+        user: "skyward".into(),
+        password: "123".into(),
+        pin: "123456".into(),
     })
     .unwrap();
     let auth = format!("Authorization: Basic {}", base64_encode(&format!("{}:{}", ro.words.user, ro.words.password)));

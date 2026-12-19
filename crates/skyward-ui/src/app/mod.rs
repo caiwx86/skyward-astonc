@@ -143,6 +143,8 @@ pub enum Screen {
     Network,
     /// Where a URL of a package to download is typed.
     NetworkUrl,
+    /// Where one of the words the servers ask for is typed.
+    NetworkField,
     Files,
     /// One file, and what can be done with it.
     FileInfo,
@@ -394,6 +396,8 @@ pub enum Action {
     NetLogs,
     /// Start downloading the URL the network page's field holds.
     NetDownload,
+    /// Edit one of the words the servers ask for on the keyboard page.
+    EditNetField(NetField),
     /// Read a long URL a computer left in `Download/link.txt`.
     NetDownloadLink,
     /// Stop the download from a URL.
