@@ -42,6 +42,8 @@ pub struct Download {
 pub struct NetTools {
     bundle: Option<Bundle>,
     read_only: bool,
+    /// Addresses a browser left that are waiting for the downloader.
+    pending: std::collections::VecDeque<String>,
     /// What the pages show of the download, as last told.
     shown: Option<NetDownload>,
     pub download: Option<Download>,
@@ -49,7 +51,7 @@ pub struct NetTools {
 
 impl NetTools {
     pub fn new() -> NetTools {
-        NetTools { bundle: None, read_only: false, shown: None, download: None }
+        NetTools { bundle: None, read_only: false, pending: std::collections::VecDeque::new(), shown: None, download: None }
     }
 
     /// Turn the three servers on for the address the WLAN gave, with the
@@ -81,10 +83,34 @@ impl NetTools {
         }
     }
 
-    /// The addresses a browser left since the last turn, for the pages'
-    /// loop to start downloading.
-    pub fn take_asked(&self) -> Vec<String> {
-        self.bundle.as_ref().map(Bundle::take_asked).unwrap_or_default()
+    /// The addresses a browser left that can be started now. One at a
+    /// time: while a package is coming down, the rest wait here instead
+    /// of being refused and lost.
+    pub fn take_asked(&mut self) -> Vec<String> {
+        self.pending.extend(self.bundle.as_ref().map(Bundle::take_asked).unwrap_or_default());
+        if self.download.is_some() {
+            return Vec::new();
+        }
+        self.pending.pop_front().into_iter().collect()
+    }
+
+    /// Follow the pages' read-only switch on a bundle that is already on,
+    /// without taking its connections down.
+    pub fn follow_read_only(&mut self, on: bool) {
+        self.read_only = on;
+        if let Some(bundle) = &self.bundle {
+            bundle.set_read_only(on);
+        }
+    }
+
+    /// Words typed on the pages' keyboard take effect on a running bundle
+    /// at once, so the switch need not be turned off and on again.
+    pub fn follow_words(&mut self, user: String, password: String, pin: String) {
+        if let Some(bundle) = self.bundle.as_mut()
+            && bundle.credentials() != (user.clone(), password.clone(), pin.clone())
+        {
+            bundle.set_credentials(user, password, pin);
+        }
     }
 
     pub fn expired(&self) -> bool {
@@ -113,6 +139,9 @@ impl NetTools {
             pin: words.map(|w| w.pin.clone()).unwrap_or_default(),
             left: self.bundle.as_ref().map(|b| b.left().as_secs() / 60).unwrap_or(0),
             read_only: self.read_only,
+            ftp_port: words.map(|w| w.ftp_port).unwrap_or(serve::FTP_PORT),
+            http_port: words.map(|w| w.http_port).unwrap_or(serve::HTTP_PORT),
+            adb_port: words.map(|w| w.adb_port).unwrap_or(serve::ADB_PORT),
             download: self.shown.clone(),
         }
     }
@@ -146,6 +175,7 @@ impl NetTools {
             d.stop.store(true, Ordering::Relaxed);
             drop(d.worker);
             self.shown = None;
+            self.pending.clear();
         }
     }
 

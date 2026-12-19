@@ -4581,9 +4581,9 @@ pub fn network(cx: &Ctx) -> Frame {
     y = widgets::footnote(&mut c, t, f, y, l.pick(texts::network::WORDS_HINT));
     let address = n.address.clone().unwrap_or_default();
     if n.on {
-        let ftp = format!("{address}:{}", skyward_net::serve::FTP_PORT);
-        let http = format!("{address}:{}", skyward_net::serve::HTTP_PORT);
-        let adb = format!("{address}:{}", skyward_net::serve::ADB_PORT);
+        let ftp = format!("{address}:{}", n.ftp_port);
+        let http = format!("{address}:{}", n.http_port);
+        let adb = format!("{address}:{}", n.adb_port);
         let left = n.left.to_string();
         let info = widgets::list(&mut c, t, f, y, &[
             Row::new(l.pick(texts::network::ADDRESS)).trail(Trail::Text(&address)),

@@ -13,6 +13,7 @@ pub mod serve;
 pub mod sntp;
 pub mod supplicant;
 pub mod web;
+pub mod web_lang;
 pub mod wlan;
 
 /// Work stopped because it was asked to.

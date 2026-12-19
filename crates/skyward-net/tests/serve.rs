@@ -31,7 +31,7 @@ fn a_computer_can_use_the_servers_with_the_words_the_pages_show() {
     fs::write(root.join("hello.txt"), b"hello over the air").unwrap();
     fs::write(logs.join("recovery.log"), b"a log").unwrap();
 
-    let bundle = Bundle::start(Options {
+    let mut bundle = Bundle::start(Options {
         root: root.clone(),
         logs,
         address: Ipv4Addr::LOCALHOST,
@@ -119,7 +119,7 @@ fn a_computer_can_use_the_servers_with_the_words_the_pages_show() {
 
     // A wrong PIN pairs nothing, and an unpaired computer gets no transport.
     let other = format!("{:06}", (w.pin.parse::<u32>().unwrap() + 1) % 1_000_000);
-    let mut pair = TcpStream::connect(("127.0.0.1", ADB_PORT)).unwrap();
+    let mut pair = TcpStream::connect(("127.0.0.1", w.adb_port)).unwrap();
     pair.write_all(format!("SKYWARD {other}\n").as_bytes()).unwrap();
     let mut answer = [0u8; 8];
     let n = pair.read(&mut answer).unwrap();
@@ -127,13 +127,13 @@ fn a_computer_can_use_the_servers_with_the_words_the_pages_show() {
     drop(pair);
 
     // The PIN pairs this computer; the next connection gets CNXN.
-    let mut pair = TcpStream::connect(("127.0.0.1", ADB_PORT)).unwrap();
+    let mut pair = TcpStream::connect(("127.0.0.1", w.adb_port)).unwrap();
     pair.write_all(format!("SKYWARD {}\n", w.pin).as_bytes()).unwrap();
     let mut answer = [0u8; 8];
     let n = pair.read(&mut answer).unwrap();
     assert_eq!(&answer[..n], b"OK\n");
 
-    let mut adb = TcpStream::connect(("127.0.0.1", ADB_PORT)).unwrap();
+    let mut adb = TcpStream::connect(("127.0.0.1", w.adb_port)).unwrap();
     adb.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let mut head = [0u8; 24];
     adb.read_exact(&mut head).unwrap();
@@ -147,7 +147,7 @@ fn a_computer_can_use_the_servers_with_the_words_the_pages_show() {
     // A whole adb conversation: a shell command must finish with a CLSE
     // addressed to the host's own stream id, not hang with the shell's
     // stdin still open. This is what `adb shell` waits for before it exits.
-    let mut host = TcpStream::connect(("127.0.0.1", ADB_PORT)).unwrap();
+    let mut host = TcpStream::connect(("127.0.0.1", w.adb_port)).unwrap();
     host.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let (_, _, _, _) = adb_read(&mut host); // the device's CNXN
     const HOST_ID: u32 = 7;
@@ -179,6 +179,27 @@ fn a_computer_can_use_the_servers_with_the_words_the_pages_show() {
     adb_send(&mut host, 0x45534c43, HOST_ID, device_id, b"");
     drop(host);
 
+    // An adb server keeps an idle transport open for as long as `adb
+    // connect` holds it. Waiting for the next command must not take the
+    // connection down, or the host sees the device go offline by itself.
+    let mut idle = TcpStream::connect(("127.0.0.1", w.adb_port)).unwrap();
+    idle.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let (_, _, _, _) = adb_read(&mut idle); // the device's CNXN
+    std::thread::sleep(Duration::from_secs(3));
+    adb_send(&mut idle, 0x4e45504f, 9, 0, b"shell:echo still-here\0");
+    let (cmd, _, peer, _) = adb_read(&mut idle);
+    assert_eq!(cmd, 0x59414b4f, "an idle transport still answers OPEN");
+    assert_eq!(peer, 9);
+    let mut closed = false;
+    for _ in 0..8 {
+        if adb_read(&mut idle).0 == 0x45534c43 {
+            closed = true;
+            break;
+        }
+    }
+    assert!(closed, "the idle shell still finishes with CLSE");
+    drop(idle);
+
     // The file page asks for the account before it shows anything, and
     // never puts the words the phone's screen shows on the network.
     let mut page = http_request("GET / HTTP/1.1\r\nHost: localhost", b"");
@@ -193,6 +214,21 @@ fn a_computer_can_use_the_servers_with_the_words_the_pages_show() {
     let (_, page) = http_split(&page);
     assert!(String::from_utf8_lossy(page).contains("Download a package from a URL"));
     assert!(String::from_utf8_lossy(page).contains("/browse"), "the page reads folders as JSON");
+
+    // The page speaks the browser's language, and its own menu can
+    // override the header. Every language travels with the image: no
+    // stylesheet or script is fetched from the internet.
+    let zh = http_request(&format!("GET / HTTP/1.1\r\nHost: localhost\r\n{auth}\r\nAccept-Language: zh-CN,zh;q=0.9"), b"");
+    let (_, zh) = http_split(&zh);
+    let zh = String::from_utf8_lossy(zh);
+    assert!(zh.contains("<html lang=\"zh-Hans\">") && zh.contains("从 URL 下载刷机包"), "{}", &zh[..200.min(zh.len())]);
+    assert!(zh.contains("btn-upload") && zh.contains("act delete"), "the buttons keep their colours in Chinese");
+    assert!(zh.contains("<option value=\"zh-Hans\" selected>"), "the menu shows the language in use");
+    let ja = http_request(&format!("GET /?lang=ja HTTP/1.1\r\nHost: localhost\r\n{auth}\r\nAccept-Language: zh-CN"), b"");
+    let (_, ja) = http_split(&ja);
+    assert!(String::from_utf8_lossy(ja).contains("URL からパッケージをダウンロード"), "the menu overrides the header");
+    let login = http_request("GET / HTTP/1.1\r\nHost: localhost\r\nAccept-Language: fr-FR", b"");
+    assert!(String::from_utf8_lossy(&login).contains("Outils réseau"), "the login page is translated too");
 
     // A folder's entries, a file saved under its own name, and an upload.
     let listing = http_request(&format!("GET /browse?path=%2F HTTP/1.1\r\nHost: localhost\r\n{auth}"), b"");
@@ -234,6 +270,22 @@ fn a_computer_can_use_the_servers_with_the_words_the_pages_show() {
     assert!(bad.starts_with(b"HTTP/1.1 400"));
     assert!(bundle.take_asked().is_empty());
 
+    // Words typed on the pages' keyboard take effect on the running
+    // servers at once: no switch off and on, no dropped connections.
+    bundle.set_credentials("new-user".into(), "new-pass".into(), "654321".into());
+    let old = http_request(&format!("GET /browse?path=%2F HTTP/1.1\r\nHost: localhost\r\n{auth}"), b"");
+    assert!(old.starts_with(b"HTTP/1.1 401"), "the old account is no longer let in");
+    let fresh_auth = format!("Authorization: Basic {}", base64_encode("new-user:new-pass"));
+    let fresh = http_request(&format!("GET /browse?path=%2F HTTP/1.1\r\nHost: localhost\r\n{fresh_auth}"), b"");
+    assert!(fresh.starts_with(b"HTTP/1.1 200"), "{:?}", String::from_utf8_lossy(&fresh));
+    let old_pin = format!("X-Skyward-Pin: {}", w.pin);
+    let refused = http_request(&format!("PUT /files/old-pin.txt HTTP/1.1\r\nHost: localhost\r\n{fresh_auth}\r\n{old_pin}"), b"x");
+    assert!(refused.starts_with(b"HTTP/1.1 403"), "the old PIN no longer opens writes");
+    let new_pin = "X-Skyward-Pin: 654321";
+    let accepted = http_request(&format!("PUT /files/new-pin.txt HTTP/1.1\r\nHost: localhost\r\n{fresh_auth}\r\n{new_pin}"), b"x");
+    assert!(accepted.starts_with(b"HTTP/1.1 200"));
+    assert_eq!(bundle.credentials(), ("new-user".into(), "new-pass".into(), "654321".into()));
+
     bundle.stop();
     assert!(TcpStream::connect(("127.0.0.1", FTP_PORT)).is_err(), "the listeners are gone");
 
@@ -255,9 +307,48 @@ fn a_computer_can_use_the_servers_with_the_words_the_pages_show() {
     assert!(put.starts_with(b"HTTP/1.1 403"));
     let change = http_request(&format!("POST /action HTTP/1.1\r\nHost: localhost\r\n{auth}\r\n{pin}"), b"op=mkdir&path=%2F&name=No");
     assert!(change.starts_with(b"HTTP/1.1 403"));
+    let remote = http_request(&format!("POST /download HTTP/1.1\r\nHost: localhost\r\n{auth}\r\n{pin}"), b"url=https%3A%2F%2Fexample.com%2Fa.zip");
+    assert!(remote.starts_with(b"HTTP/1.1 403"), "read only also refuses a remote download");
     let listing = http_request(&format!("GET /browse?path=%2F HTTP/1.1\r\nHost: localhost\r\n{auth}"), b"");
     assert!(String::from_utf8_lossy(&listing).contains("\"read_only\":true"));
+
+    // Turning the read-only switch over takes effect at once, without
+    // dropping the listeners and every connection to them.
+    ro.set_read_only(false);
+    let put = http_request(&format!("PUT /files/again.txt HTTP/1.1\r\nHost: localhost\r\n{auth}\r\n{pin}"), b"x");
+    assert!(put.starts_with(b"HTTP/1.1 200"), "{:?}", String::from_utf8_lossy(&put));
+    ro.set_read_only(true);
+    let put = http_request(&format!("PUT /files/again.txt HTTP/1.1\r\nHost: localhost\r\n{auth}\r\n{pin}"), b"y");
+    assert!(put.starts_with(b"HTTP/1.1 403"));
     ro.stop();
+
+    // A program already listening on 5555 keeps its port: the wireless
+    // shell steps to a free one instead of fighting for it.
+    let occupied = std::net::TcpListener::bind(("127.0.0.1", ADB_PORT)).unwrap();
+    let moved = Bundle::start(Options {
+        root: root.clone(),
+        logs: dir.path().join("logs"),
+        address: Ipv4Addr::LOCALHOST,
+        read_only: false,
+        lifetime: Duration::from_secs(60),
+        user: "skyward".into(),
+        password: "123".into(),
+        pin: "123456".into(),
+    })
+    .unwrap();
+    assert_ne!(moved.words.adb_port, ADB_PORT, "the taken port is left to adbd");
+    assert!(moved.words.adb_port <= ADB_PORT + 8);
+    let mut pair = TcpStream::connect(("127.0.0.1", moved.words.adb_port)).unwrap();
+    pair.write_all(b"SKYWARD 123456\n").unwrap();
+    let mut answer = [0u8; 8];
+    let n = pair.read(&mut answer).unwrap();
+    assert_eq!(&answer[..n], b"OK\n");
+    let mut stepped = TcpStream::connect(("127.0.0.1", moved.words.adb_port)).unwrap();
+    stepped.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    assert_eq!(adb_read(&mut stepped).0, 0x4e584e43, "the stepped port still speaks adb");
+    drop(stepped);
+    moved.stop();
+    drop(occupied);
 }
 
 /// One HTTP request with the account and the PIN a browser would send.

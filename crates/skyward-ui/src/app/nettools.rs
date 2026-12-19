@@ -16,6 +16,10 @@ pub struct NetworkState {
     /// Minutes left before the servers take themselves off.
     pub left: u64,
     pub read_only: bool,
+    /// The ports the servers took; the adb one may step away from 5555.
+    pub ftp_port: u16,
+    pub http_port: u16,
+    pub adb_port: u16,
     /// A package being downloaded from a URL, and how it went.
     pub download: Option<NetDownload>,
 }

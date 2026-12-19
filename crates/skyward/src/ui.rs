@@ -3874,6 +3874,16 @@ impl Pages<'_> {
             let offline = self.app.network_offline();
             self.app.report(offline, now);
         }
+        // The switch takes effect on a running bundle at once; restarting
+        // it would drop the wireless adb connection with it.
+        self.nettools.follow_read_only(self.app.state.net_read_only);
+        // Words typed on the keyboard take effect at once; the old hint
+        // told the user to turn the switch off and on again.
+        self.nettools.follow_words(
+            self.app.state.net_user.to_string(),
+            self.app.state.net_password.to_string(),
+            self.app.state.net_pin.to_string(),
+        );
         for url in self.nettools.take_asked() {
             self.ask_net_download(url, now);
         }

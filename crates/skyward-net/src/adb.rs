@@ -78,6 +78,12 @@ pub fn serve(mut stream: TcpStream, from: SocketAddr, gate: &Gate, stop: &Atomic
 }
 
 fn session(mut reader: TcpStream, from: SocketAddr, gate: &Gate, stop: &AtomicBool) -> Result<()> {
+    // Hosts keep an idle transport open without saying anything for as
+    // long as `adb connect` holds it. A short read timeout lets us check
+    // whether the switch went off every second, but is not a reason to
+    // take the connection down: the old 30-second timeout dropped an
+    // otherwise healthy `adb shell` session after half a minute of quiet.
+    let _ = reader.set_read_timeout(Some(Duration::from_secs(1)));
     let writer = Arc::new(Mutex::new(reader.try_clone()?));
     send(&writer, Packet { command: CNXN, arg0: VERSION, arg1: MAX_DATA as u32, data: BANNER.as_bytes().to_vec() })?;
     let (tx, rx) = mpsc::channel::<Packet>();
@@ -93,8 +99,10 @@ fn session(mut reader: TcpStream, from: SocketAddr, gate: &Gate, stop: &AtomicBo
     let mut next_id = 1u32;
     let mut head = [0u8; 24];
     while !stop.load(Ordering::Relaxed) && !gate.expired() {
-        if reader.read_exact(&mut head).is_err() {
-            break;
+        match reader.read_exact(&mut head) {
+            Ok(()) => {}
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => continue,
+            Err(_) => break,
         }
         let command = word(&head, 0);
         let arg0 = word(&head, 4);
@@ -105,10 +113,29 @@ fn session(mut reader: TcpStream, from: SocketAddr, gate: &Gate, stop: &AtomicBo
         }
         let mut data = vec![0u8; length];
         if !data.is_empty() {
-            reader.read_exact(&mut data)?;
+            loop {
+                match reader.read_exact(&mut data) {
+                    Ok(()) => break,
+                    // The host writes a header and its payload together,
+                    // so a pause here is almost always the switch going
+                    // off; do not let a slow read end the transport.
+                    Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+                        if stop.load(Ordering::Relaxed) || gate.expired() {
+                            return Ok(());
+                        }
+                    }
+                    Err(e) => return Err(e.into()),
+                }
+            }
         }
         match command {
-            CNXN | OKAY => {} // The host's own connect and its flow control.
+            // A host's adb server restarted and handshook again: streams
+            // from the old connection are no longer of any use.
+            CNXN => {
+                services.clear();
+                next_id = 1;
+            }
+            OKAY => {} // The host's flow control for our WRTE packets.
             OPEN => {
                 let id = next_id;
                 next_id += 1;
@@ -135,15 +162,24 @@ fn session(mut reader: TcpStream, from: SocketAddr, gate: &Gate, stop: &AtomicBo
                 tx.send(Packet { command: OKAY, arg0: arg1, arg1: arg0, data: Vec::new() })?;
             }
             CLSE => {
-                services.remove(&arg1);
-                tx.send(Packet { command: CLSE, arg0: arg1, arg1: arg0, data: Vec::new() })?;
+                // Only answer a stream we know: echoing a CLSE for an
+                // unknown id makes the host and this side close forever.
+                if services.remove(&arg1).is_some() {
+                    tx.send(Packet { command: CLSE, arg0: arg1, arg1: arg0, data: Vec::new() })?;
+                }
             }
-            _ => break,
+            // Anything a newer host offers that this transport does not
+            // speak is left alone, not answered by taking the whole
+            // connection down.
+            _ => {},
         }
     }
     services.clear();
     drop(tx);
-    let _ = writing.join();
+    // The writing thread and the service threads let go of their senders
+    // once the socket is closed; waiting for them here could hold the
+    // bundle's stop for as long as a sync service waits for its host.
+    drop(writing);
     let _ = from;
     Ok(())
 }
