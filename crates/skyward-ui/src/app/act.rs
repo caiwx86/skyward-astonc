@@ -508,6 +508,7 @@ impl App {
                 let _ = self.back(now);
                 return vec![Effect::NetDownload(url)];
             }
+            Action::NetDownloadLink => return vec![Effect::NetDownloadLink],
             Action::StopNetDownload => return vec![Effect::StopNetDownload],
             Action::Type(_) if self.screen() == Screen::Decrypt && !self.lock_takes() => {}
             Action::Type(cap) if self.screen() == Screen::Terminal => return self.term_typed(cap),

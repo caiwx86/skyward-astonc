@@ -8,7 +8,7 @@
 //! has to have been given the word by someone who can see the screen.
 
 use anyhow::{ensure, Context, Result};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs::{self, File};
 use std::io::{BufRead, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
@@ -45,6 +45,8 @@ pub struct Gate {
     pub deadline: Instant,
     /// The computers that gave the PIN, and when they did.
     paired: Mutex<HashMap<IpAddr, Instant>>,
+    /// Addresses a browser left for the recovery to download.
+    asked: Mutex<VecDeque<String>>,
 }
 
 impl Gate {
@@ -103,6 +105,14 @@ impl Gate {
         let text = rest.to_string_lossy();
         if text.is_empty() { "/".into() } else { format!("/{text}") }
     }
+
+    /// Leave an address for the recovery's own downloader to take.
+    pub fn ask(&self, url: String) {
+        let mut asked = self.asked.lock().expect("the asked addresses are locked");
+        if asked.len() < 16 {
+            asked.push_back(url);
+        }
+    }
 }
 
 /// What the pages need to say about a turned-on bundle.
@@ -149,6 +159,7 @@ impl Bundle {
             read_only: options.read_only,
             deadline: Instant::now() + options.lifetime,
             paired: Mutex::new(HashMap::new()),
+            asked: Mutex::new(VecDeque::new()),
         });
         let words = Words { user, password, pin, address: options.address, ftp_port: FTP_PORT, http_port: HTTP_PORT, adb_port: ADB_PORT };
         let stop = Arc::new(AtomicBool::new(false));
@@ -172,6 +183,14 @@ impl Bundle {
 
     pub fn left(&self) -> Duration {
         self.gate.left()
+    }
+
+    /// The addresses a browser asked the recovery to download since the
+    /// last look; the pages' loop starts each one in turn.
+    pub fn take_asked(&self) -> Vec<String> {
+        std::mem::take(&mut *self.gate.asked.lock().expect("the asked addresses are locked"))
+            .into_iter()
+            .collect()
     }
 
     /// Take every listener off and wait for the connections they took.
@@ -461,8 +480,10 @@ fn stamp(at: SystemTime) -> String {
     format!("{secs:020}")
 }
 
-/// One HTTP conversation. Everything is readable with the account the FTP
-/// server asks for; a write needs the PIN the pages show.
+/// One HTTP conversation. The page, the folder listing and every file ask
+/// for the account the FTP server uses; a change or a download asked for
+/// from a browser needs the PIN as well, and the read-only switch stops
+/// every change.
 fn http(mut stream: TcpStream, from: SocketAddr, gate: &Gate) -> Result<()> {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
@@ -490,56 +511,202 @@ fn http(mut stream: TcpStream, from: SocketAddr, gate: &Gate) -> Result<()> {
     let logged = headers.get("authorization").and_then(|a| basic(a)).is_some_and(|(u, p)| u == gate.user && p == gate.password);
     let paired = gate.paired(from.ip()) || headers.get("x-skyward-pin").is_some_and(|p| p == &gate.pin);
     let path = target.split(['?', '#']).next().unwrap_or("/");
+    let query = target.split_once('?').map(|(_, q)| q.split('#').next().unwrap_or("")).unwrap_or("");
+    let length: usize = headers.get("content-length").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let mut extra = Vec::new();
     let (status, kind, body) = match (method, path) {
-        ("GET", "/") => (200, "text/html; charset=utf-8", status_page(gate)),
+        ("GET", "/") if !logged => {
+            extra.push("WWW-Authenticate: Basic realm=\"Skyward\"".into());
+            (401, "text/html; charset=utf-8", login_page())
+        }
+        ("GET", "/") => (200, "text/html; charset=utf-8", crate::web::PAGE.as_bytes().to_vec()),
         ("GET", "/state") => (200, "application/json", state(gate)),
         ("GET", "/logs") if logged => match archive(&gate.logs) {
-            Ok(bytes) => (200, "application/x-tar", bytes),
+            Ok(bytes) => {
+                extra.push("Content-Disposition: attachment; filename=\"skyward-logs.tar\"".into());
+                (200, "application/x-tar", bytes)
+            }
             Err(_) => (404, "text/plain", b"No logs were exported".to_vec()),
         },
+        ("GET", "/browse") if logged => match browse(gate, query) {
+            Ok(json) => (200, "application/json", json),
+            Err(_) => (404, "text/plain", b"Not a folder".to_vec()),
+        },
         ("GET", path) if path.starts_with("/files/") && logged => {
-            match gate.within(&gate.root, &path["/files".len()..]).filter(|p| p.is_file()) {
-                Some(file) => (200, "application/octet-stream", fs::read(file)?),
+            let asked = crate::web::decode(&path["/files".len()..]);
+            match gate.within(&gate.root, &asked).filter(|p| p.is_file()) {
+                Some(file) => {
+                    let name = file.file_name().unwrap_or_default().to_string_lossy();
+                    extra.push(disposition(&name));
+                    (200, "application/octet-stream", fs::read(file)?)
+                }
                 None => (404, "text/plain", b"Not found".to_vec()),
             }
         }
         ("PUT", path) if path.starts_with("/files/") && logged && paired && !gate.read_only => {
-            match gate.within(&gate.root, &path["/files".len()..]) {
+            let asked = crate::web::decode(&path["/files".len()..]);
+            match gate.within(&gate.root, &asked) {
                 None => (403, "text/plain", b"Not allowed".to_vec()),
-                Some(file) => {
-                    let length: usize = headers.get("content-length").and_then(|v| v.parse().ok()).unwrap_or(0);
-                    ensure!(length <= 512 << 20, "upload too large");
-                    let mut bytes = Vec::with_capacity(length);
-                    bytes.extend_from_slice(&buf[head_end..]);
-                    while bytes.len() < length {
-                        let n = stream.read(&mut chunk)?;
-                        ensure!(n > 0, "upload ended early");
-                        bytes.extend_from_slice(&chunk[..n]);
-                    }
-                    bytes.truncate(length);
-                    let parent = file.parent().context("the file has a folder")?;
-                    fs::create_dir_all(parent)?;
-                    fs::write(&file, bytes)?;
-                    (200, "text/plain", b"Written".to_vec())
+                Some(file) => match receive_file(&mut stream, &buf[head_end..], length, &file) {
+                    Ok(()) => (200, "text/plain", b"Written".to_vec()),
+                    Err(e) => (500, "text/plain", format!("{e:#}").into_bytes()),
+                },
+            }
+        }
+        ("POST", "/action") if logged && paired && !gate.read_only => {
+            let body = receive_body(&mut stream, &buf[head_end..], length, 64 * 1024)?;
+            action(gate, &body)
+        }
+        ("POST", "/download") if logged && paired => {
+            let body = receive_body(&mut stream, &buf[head_end..], length, 64 * 1024)?;
+            match crate::web::form(&body, "url").filter(|u| crate::web::url_ok(u)) {
+                Some(url) => {
+                    gate.ask(url);
+                    (200, "text/plain", b"The recovery is downloading it".to_vec())
                 }
+                None => (400, "text/plain", b"Give one http or https address".to_vec()),
             }
         }
         ("GET", "/pair") => (200, "text/plain", b"Send the PIN on the adb port, not here".to_vec()),
-        ("GET", _) if !logged => (401, "text/plain", b"Log in as the pages say".to_vec()),
-        ("PUT", _) if gate.read_only => (403, "text/plain", b"Read only".to_vec()),
+        ("GET", _) if !logged => {
+            extra.push("WWW-Authenticate: Basic realm=\"Skyward\"".into());
+            (401, "text/plain", b"Log in as the pages say".to_vec())
+        }
+        ("PUT", _) | ("POST", _) if !logged => (401, "text/plain", b"Log in as the pages say".to_vec()),
+        ("PUT", _) | ("POST", _) if gate.read_only => (403, "text/plain", b"Read only".to_vec()),
+        ("PUT", _) | ("POST", _) if !paired => (403, "text/plain", b"Give the PIN for changes".to_vec()),
         _ => (404, "text/plain", b"Not found".to_vec()),
     };
-    write!(stream, "HTTP/1.1 {status} {}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", reason(status), body.len())?;
+    write!(stream, "HTTP/1.1 {status} {}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n", reason(status), body.len())?;
+    for header in &extra {
+        write!(stream, "{header}\r\n")?;
+    }
+    write!(stream, "Connection: close\r\n\r\n")?;
     stream.write_all(&body)?;
     Ok(())
+}
+
+/// Read a small request body, whatever of it came with the header.
+fn receive_body(stream: &mut TcpStream, first: &[u8], length: usize, limit: usize) -> Result<Vec<u8>> {
+    ensure!(length <= limit, "request body too large");
+    let mut bytes = Vec::with_capacity(length);
+    bytes.extend_from_slice(&first[..first.len().min(length)]);
+    let mut chunk = [0u8; 4096];
+    while bytes.len() < length {
+        let n = stream.read(&mut chunk)?;
+        ensure!(n > 0, "request ended early");
+        bytes.extend_from_slice(&chunk[..n]);
+    }
+    bytes.truncate(length);
+    Ok(bytes)
+}
+
+/// Stream an upload straight to its file, so a whole ROM needs no room in
+/// the recovery's memory.
+fn receive_file(stream: &mut TcpStream, first: &[u8], length: usize, path: &Path) -> Result<()> {
+    ensure!(length <= 4096 << 20, "upload too large");
+    fs::create_dir_all(path.parent().context("the file has a folder")?)?;
+    let mut file = File::create(path)?;
+    let take = first.len().min(length);
+    file.write_all(&first[..take])?;
+    let mut left = length - take;
+    let mut chunk = [0u8; 16384];
+    while left > 0 {
+        let take = left.min(chunk.len());
+        let n = stream.read(&mut chunk[..take])?;
+        ensure!(n > 0, "upload ended early");
+        file.write_all(&chunk[..n])?;
+        left -= n;
+    }
+    Ok(())
+}
+
+/// One folder as JSON for the page's own script.
+fn browse(gate: &Gate, query: &str) -> Result<Vec<u8>> {
+    let asked = query
+        .split('&')
+        .find_map(|part| part.strip_prefix("path=").map(crate::web::decode))
+        .unwrap_or_else(|| "/".into());
+    let folder = gate.within(&gate.root, &asked).context("the folder is outside the shared one")?;
+    ensure!(folder.is_dir(), "not a folder");
+    let mut entries = Vec::new();
+    for entry in fs::read_dir(&folder)? {
+        let entry = entry?;
+        let meta = entry.metadata()?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let mtime = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
+        entries.push((name, meta.is_dir(), meta.len(), mtime));
+    }
+    entries.sort_by_key(|a| (!a.1, a.0.to_lowercase()));
+    let mut out = format!(
+        "{{\"path\":{},\"read_only\":{},\"left\":{},\"entries\":[",
+        crate::web::json_string(&gate.shown(&folder)),
+        gate.read_only,
+        gate.left().as_secs()
+    );
+    for (i, (name, dir, size, mtime)) in entries.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(&format!(
+            "{{\"name\":{},\"dir\":{},\"size\":{size},\"mtime\":{mtime}}}",
+            crate::web::json_string(name),
+            dir
+        ));
+    }
+    out.push_str("]}");
+    Ok(out.into_bytes())
+}
+
+/// A folder made, an entry removed, or an entry renamed; never anything
+/// outside the shared folder.
+fn action(gate: &Gate, body: &[u8]) -> (u16, &'static str, Vec<u8>) {
+    let op = crate::web::form(body, "op").unwrap_or_default();
+    let asked = crate::web::form(body, "path").unwrap_or_default();
+    let name = crate::web::form(body, "name").unwrap_or_default();
+    let plain = !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\']);
+    let Some(path) = gate.within(&gate.root, &asked) else {
+        return (403, "text/plain", b"Not allowed".to_vec());
+    };
+    let done = match op.as_str() {
+        "mkdir" if plain => gate.within(&path, &name).context("no folder").and_then(|at| fs::create_dir(at).map_err(Into::into)),
+        "delete" if path != gate.root => {
+            if path.is_dir() { fs::remove_dir_all(&path).map_err(Into::into) } else { fs::remove_file(&path).map_err(Into::into) }
+        }
+        "rename" if plain && path != gate.root => {
+            let parent = path.parent().unwrap_or(&gate.root);
+            gate.within(parent, &name).context("no name").and_then(|at| fs::rename(&path, at).map_err(Into::into))
+        }
+        _ => Err(anyhow::anyhow!("no such change")),
+    };
+    match done {
+        Ok(()) => (200, "text/plain", b"Done".to_vec()),
+        Err(e) => (403, "text/plain", format!("{e:#}").into_bytes()),
+    }
+}
+
+/// Ask the browser to save a file under the name the phone knows it by.
+fn disposition(name: &str) -> String {
+    let clean: String = name.chars().filter(|c| !matches!(c, '"' | '\r' | '\n' | '\\')).collect();
+    let mut utf8 = String::new();
+    for b in clean.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-') {
+            utf8.push(b as char);
+        } else {
+            utf8.push_str(&format!("%{b:02X}"));
+        }
+    }
+    format!("Content-Disposition: attachment; filename=\"{clean}\"; filename*=UTF-8''{utf8}")
 }
 
 fn reason(status: u16) -> &'static str {
     match status {
         200 => "OK",
+        400 => "Bad Request",
         401 => "Unauthorized",
         403 => "Forbidden",
         404 => "Not Found",
+        500 => "Internal Server Error",
         _ => "Error",
     }
 }
@@ -554,23 +721,10 @@ fn basic(value: &str) -> Option<(String, String)> {
     Some((user.to_string(), pass.to_string()))
 }
 
-fn status_page(gate: &Gate) -> Vec<u8> {
-    format!(
-        "<!doctype html><meta charset=utf-8><title>Skyward</title><h1>Skyward</h1>\
-         <p>FTP on {a}:{f} as <b>{u}</b> / <b>{p}</b><br>HTTP on {a}:{h}<br>\
-         Wireless adb on {a}:{d}, PIN <b>{pin}</b><br>{left} minutes left, {mode}</p>\
-         <p><a href=/logs>Download the exported logs (tar)</a></p>",
-        a = gate.address,
-        f = FTP_PORT,
-        h = HTTP_PORT,
-        d = ADB_PORT,
-        u = gate.user,
-        p = gate.password,
-        pin = gate.pin,
-        left = gate.left().as_secs() / 60,
-        mode = if gate.read_only { "read only" } else { "read and write" },
-    )
-    .into_bytes()
+/// What a browser sees before it gives the account: no word the phone's
+/// screen shows is put on the network to be read by anyone else.
+fn login_page() -> Vec<u8> {
+    b"<!doctype html><meta charset=utf-8><title>Skyward</title><p>Log in with the account and password the phone's Network tools page shows.</p>".to_vec()
 }
 
 fn state(gate: &Gate) -> Vec<u8> {
@@ -652,6 +806,7 @@ mod tests {
             read_only: false,
             deadline: Instant::now() + LIFETIME,
             paired: Mutex::new(HashMap::new()),
+            asked: Mutex::new(VecDeque::new()),
         };
         assert_eq!(gate.within(&gate.root, "a/b"), Some(gate.root.join("a/b")));
         assert_eq!(gate.within(&gate.root, "../../etc"), Some(gate.root.join("etc")), "a .. at the top stops there");
@@ -673,6 +828,7 @@ mod tests {
             read_only: false,
             deadline: Instant::now() + LIFETIME,
             paired: Mutex::new(HashMap::new()),
+            asked: Mutex::new(VecDeque::new()),
         };
         let one = IpAddr::from([192, 168, 1, 2]);
         let two = IpAddr::from([192, 168, 1, 3]);

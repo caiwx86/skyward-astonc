@@ -39,6 +39,11 @@ impl App {
         self.state.lang.pick(texts::network::OFFLINE)
     }
 
+    /// What to say when a browser asked for a download to begin.
+    pub fn network_download_asked(&self) -> &'static str {
+        self.state.lang.pick(texts::network::ASKED)
+    }
+
     /// The name of the row that exports the logs over the network.
     pub fn network_export_logs(&self) -> &'static str {
         self.state.lang.pick(texts::network::EXPORT_LOGS)

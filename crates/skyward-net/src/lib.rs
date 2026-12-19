@@ -12,6 +12,7 @@ pub mod saved;
 pub mod serve;
 pub mod sntp;
 pub mod supplicant;
+pub mod web;
 pub mod wlan;
 
 /// Work stopped because it was asked to.

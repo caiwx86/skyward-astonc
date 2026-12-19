@@ -22,6 +22,9 @@ pub const LOGS: &str = "/skyward/run/nettools/logs";
 /// Where a package downloaded from a URL goes, for the install page to
 /// choose it.
 pub const DOWNLOADS: &str = "/sdcard/Download";
+/// A computer can leave a long address here over MTP, adb or the file
+/// page, as other recovery forks let it do with `link.txt`.
+pub const LINK: &str = "/sdcard/Download/link.txt";
 
 /// How far a URL download came, and how it ended.
 pub enum Event {
@@ -72,6 +75,12 @@ impl NetTools {
         if let Some(bundle) = self.bundle.take() {
             bundle.stop();
         }
+    }
+
+    /// The addresses a browser left since the last turn, for the pages'
+    /// loop to start downloading.
+    pub fn take_asked(&self) -> Vec<String> {
+        self.bundle.as_ref().map(Bundle::take_asked).unwrap_or_default()
     }
 
     pub fn expired(&self) -> bool {
@@ -170,6 +179,19 @@ impl NetTools {
 
 }
 
+/// The first address a computer left in `link.txt`, if it is one the
+/// downloader may be given.
+pub fn read_link() -> Result<String> {
+    read_link_from(Path::new(LINK))
+}
+
+fn read_link_from(path: &Path) -> Result<String> {
+    let text = fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
+    let url = text.lines().map(str::trim).find(|line| !line.is_empty() && !line.starts_with('#')).unwrap_or("").to_string();
+    ensure!(skyward_net::web::url_ok(&url), "{} holds no http or https address", path.display());
+    Ok(url)
+}
+
 /// A plain file name from the end of a URL, without its query or a path of
 /// its own; a URL that gives none is not one of a package.
 fn name_of(url: &str) -> Result<String> {
@@ -190,5 +212,16 @@ mod tests {
         assert_eq!(name_of("https://example.com/a b.zip").unwrap(), "a_b.zip");
         assert!(name_of("https://example.com/").is_err());
         assert!(name_of("https://example.com/../").is_err());
+    }
+
+    #[test]
+    fn a_link_file_gives_its_first_address() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path().join("link.txt");
+        assert!(read_link_from(&at).is_err());
+        fs::write(&at, "# a comment\n  https://example.com/ota/update.zip  \n").unwrap();
+        assert_eq!(read_link_from(&at).unwrap(), "https://example.com/ota/update.zip");
+        fs::write(&at, "file:///etc/passwd\n").unwrap();
+        assert!(read_link_from(&at).is_err());
     }
 }

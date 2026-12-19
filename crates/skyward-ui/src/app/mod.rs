@@ -394,6 +394,8 @@ pub enum Action {
     NetLogs,
     /// Start downloading the URL the network page's field holds.
     NetDownload,
+    /// Read a long URL a computer left in `Download/link.txt`.
+    NetDownloadLink,
     /// Stop the download from a URL.
     StopNetDownload,
     /// A key of the on-screen keyboard.
@@ -753,6 +755,8 @@ pub enum Effect {
     NetLogs,
     /// Download the package at this URL into internal storage.
     NetDownload(String),
+    /// Read the address a computer left in `Download/link.txt` and download it.
+    NetDownloadLink,
     /// Stop the download from a URL.
     StopNetDownload,
     ScanWlan,

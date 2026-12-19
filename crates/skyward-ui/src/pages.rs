@@ -4562,14 +4562,16 @@ pub fn network(cx: &Ctx) -> Frame {
         out.extend(hits(&options.rows, &[Action::Toggle(Switch::NetReadOnly)]));
         y = options.bottom + t.m.card_gap;
         y = widgets::footnote(&mut c, t, f, y, l.pick(texts::network::PAIRING));
+        y = widgets::footnote(&mut c, t, f, y, l.pick(texts::network::REMOTE_HINT));
     } else {
         y = widgets::paragraph(&mut c, t, f, y, l.pick(texts::network::OFFLINE));
     }
     let mut rows = vec![
         Row::new(l.pick(texts::network::EXPORT_LOGS)),
         Row::new(l.pick(texts::network::DOWNLOAD_URL)),
+        Row::new(l.pick(texts::network::READ_LINK)),
     ];
-    let mut actions = vec![Action::NetLogs, Action::Open(Screen::NetworkUrl)];
+    let mut actions = vec![Action::NetLogs, Action::Open(Screen::NetworkUrl), Action::NetDownloadLink];
     if let Some(job) = &n.download {
         let detail = if job.going {
             texts::network::DOWNLOADING

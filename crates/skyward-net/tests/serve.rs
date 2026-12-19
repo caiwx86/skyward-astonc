@@ -108,6 +108,10 @@ fn a_computer_can_use_the_servers_with_the_words_the_pages_show() {
     assert!(archive[at..].windows(5).any(|w| w == b"a log"), "the log is in the tar");
     assert!(archive[at..].windows(12).any(|w| w == b"recovery.log"));
 
+    // A write before this computer has given the PIN is refused.
+    let no_pin = http_request(&format!("PUT /files/without-pin.txt HTTP/1.1\r\nHost: localhost\r\nAuthorization: Basic {basic}"), b"x");
+    assert!(no_pin.starts_with(b"HTTP/1.1 403"), "a change needs the PIN");
+
     // A wrong PIN pairs nothing, and an unpaired computer gets no transport.
     let other = format!("{:06}", (w.pin.parse::<u32>().unwrap() + 1) % 1_000_000);
     let mut pair = TcpStream::connect(("127.0.0.1", ADB_PORT)).unwrap();
@@ -135,8 +139,110 @@ fn a_computer_can_use_the_servers_with_the_words_the_pages_show() {
     assert!(String::from_utf8_lossy(&banner).starts_with("device::"));
     drop(adb);
 
+    // The file page asks for the account before it shows anything, and
+    // never puts the words the phone's screen shows on the network.
+    let mut page = http_request("GET / HTTP/1.1\r\nHost: localhost", b"");
+    assert!(page.starts_with(b"HTTP/1.1 401"), "the page is behind the account");
+    assert!(String::from_utf8_lossy(&page).contains("WWW-Authenticate: Basic"));
+    let (_, text) = http_split(&page);
+    assert!(!String::from_utf8_lossy(text).contains(&w.password));
+    assert!(!String::from_utf8_lossy(text).contains(&w.pin));
+
+    let auth = format!("Authorization: Basic {basic}");
+    page = http_request(&format!("GET / HTTP/1.1\r\nHost: localhost\r\n{auth}"), b"");
+    let (_, page) = http_split(&page);
+    assert!(String::from_utf8_lossy(page).contains("Download a package from a URL"));
+    assert!(String::from_utf8_lossy(page).contains("/browse"), "the page reads folders as JSON");
+
+    // A folder's entries, a file saved under its own name, and an upload.
+    let listing = http_request(&format!("GET /browse?path=%2F HTTP/1.1\r\nHost: localhost\r\n{auth}"), b"");
+    let (_, listing) = http_split(&listing);
+    let json = String::from_utf8_lossy(listing);
+    assert!(json.contains("\"name\":\"hello.txt\"") && json.contains("\"entries\":["), "{json}");
+    assert!(!json.contains(&w.user), "the listing holds no account");
+
+    let file = http_request(&format!("GET /files/hello.txt HTTP/1.1\r\nHost: localhost\r\n{auth}"), b"");
+    let (head, body) = http_split(&file);
+    assert!(head.contains("Content-Disposition: attachment; filename=\"hello.txt\""), "{head}");
+    assert_eq!(body, b"hello over the air");
+
+    let refused = http_request("PUT /files/no.txt HTTP/1.1\r\nHost: localhost", b"x");
+    assert!(refused.starts_with(b"HTTP/1.1 401"));
+
+    let pin = format!("X-Skyward-Pin: {}", w.pin);
+    let put = http_request(&format!("PUT /files/uploaded.txt HTTP/1.1\r\nHost: localhost\r\n{auth}\r\n{pin}"), b"from a browser");
+    assert!(put.starts_with(b"HTTP/1.1 200"), "{:?}", String::from_utf8_lossy(&put));
+    assert_eq!(fs::read(root.join("uploaded.txt")).unwrap(), b"from a browser");
+
+    // Folders made, renamed and removed, and a name that climbs out.
+    let change = |body: &str| http_request(&format!("POST /action HTTP/1.1\r\nHost: localhost\r\n{auth}\r\n{pin}"), body.as_bytes());
+    assert!(change("op=mkdir&path=%2F&name=New").starts_with(b"HTTP/1.1 200"));
+    assert!(root.join("New").is_dir());
+    assert!(change("op=rename&path=%2FNew&name=Renamed").starts_with(b"HTTP/1.1 200"));
+    assert!(root.join("Renamed").is_dir());
+    assert!(change("op=delete&path=%2FRenamed").starts_with(b"HTTP/1.1 200"));
+    assert!(!root.join("Renamed").exists());
+    assert!(change("op=mkdir&path=%2F&name=..%2Fetc").starts_with(b"HTTP/1.1 403"), "a name of two parts is refused");
+
+    // A long address pasted on another device reaches the downloader.
+    let url = "https://example.com/ota/a-very-long-update.zip?token=abcdefghijklmnop";
+    let asked = http_request(&format!("POST /download HTTP/1.1\r\nHost: localhost\r\n{auth}\r\n{pin}"), format!("url={}", url_encode(url)).as_bytes());
+    assert!(asked.starts_with(b"HTTP/1.1 200"), "{:?}", String::from_utf8_lossy(&asked));
+    assert_eq!(bundle.take_asked(), vec![url.to_string()]);
+    assert_eq!(bundle.take_asked(), Vec::<String>::new());
+    let bad = http_request(&format!("POST /download HTTP/1.1\r\nHost: localhost\r\n{auth}\r\n{pin}"), b"url=file%3A%2F%2F%2Fetc%2Fpasswd");
+    assert!(bad.starts_with(b"HTTP/1.1 400"));
+    assert!(bundle.take_asked().is_empty());
+
     bundle.stop();
     assert!(TcpStream::connect(("127.0.0.1", FTP_PORT)).is_err(), "the listeners are gone");
+
+    // The read-only switch takes every way of changing a file away.
+    let ro = Bundle::start(Options {
+        root: root.clone(),
+        logs: dir.path().join("logs"),
+        address: Ipv4Addr::LOCALHOST,
+        read_only: true,
+        lifetime: Duration::from_secs(60),
+    })
+    .unwrap();
+    let auth = format!("Authorization: Basic {}", base64_encode(&format!("{}:{}", ro.words.user, ro.words.password)));
+    let pin = format!("X-Skyward-Pin: {}", ro.words.pin);
+    let put = http_request(&format!("PUT /files/again.txt HTTP/1.1\r\nHost: localhost\r\n{auth}\r\n{pin}"), b"x");
+    assert!(put.starts_with(b"HTTP/1.1 403"));
+    let change = http_request(&format!("POST /action HTTP/1.1\r\nHost: localhost\r\n{auth}\r\n{pin}"), b"op=mkdir&path=%2F&name=No");
+    assert!(change.starts_with(b"HTTP/1.1 403"));
+    let listing = http_request(&format!("GET /browse?path=%2F HTTP/1.1\r\nHost: localhost\r\n{auth}"), b"");
+    assert!(String::from_utf8_lossy(&listing).contains("\"read_only\":true"));
+    ro.stop();
+}
+
+/// One HTTP request with the account and the PIN a browser would send.
+fn http_request(head: &str, body: &[u8]) -> Vec<u8> {
+    let mut stream = TcpStream::connect(("127.0.0.1", HTTP_PORT)).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    write!(stream, "{head}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).unwrap();
+    stream.write_all(body).unwrap();
+    let mut out = Vec::new();
+    stream.read_to_end(&mut out).unwrap();
+    out
+}
+
+fn http_split(answer: &[u8]) -> (String, &[u8]) {
+    let at = answer.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+    (String::from_utf8_lossy(&answer[..at]).into_owned(), &answer[at..])
+}
+
+fn url_encode(text: &str) -> String {
+    let mut out = String::new();
+    for b in text.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }
 
 fn base64_encode(text: &str) -> String {

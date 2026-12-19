@@ -3518,11 +3518,11 @@ impl Pages<'_> {
                     Err(e) => self.app.report(&format!("{e:#}"), now),
                 }
             }
-            Effect::NetDownload(url) => {
-                if let Err(e) = self.nettools.download(url, self.servers.clone()) {
-                    self.app.report(&format!("{e:#}"), now);
-                }
-            }
+            Effect::NetDownload(url) => self.ask_net_download(url, now),
+            Effect::NetDownloadLink => match nettools::read_link() {
+                Ok(url) => self.ask_net_download(url, now),
+                Err(e) => self.app.report(&format!("{e:#}"), now),
+            },
             Effect::StopNetDownload => self.nettools.stop_download(),
         }
         Ok(Vec::new())
@@ -3874,11 +3874,25 @@ impl Pages<'_> {
             let offline = self.app.network_offline();
             self.app.report(offline, now);
         }
+        for url in self.nettools.take_asked() {
+            self.ask_net_download(url, now);
+        }
         for said in self.nettools.take_events() {
             self.app.report(&said, now);
         }
         self.app.set_network(self.nettools.state(address));
         Ok(())
+    }
+
+    /// A URL given on the phone, left in `link.txt`, or pasted into the
+    /// file page on another device: one place starts the download and says
+    /// on the screen that it was asked for.
+    fn ask_net_download(&mut self, url: String, now: u64) {
+        let label = self.app.network_download_asked();
+        match self.nettools.download(url, self.servers.clone()) {
+            Ok(()) => self.app.report(label, now),
+            Err(e) => self.app.report(&format!("{e:#}"), now),
+        }
     }
 
     /// The address the WLAN's joined network gave, where it has one.
