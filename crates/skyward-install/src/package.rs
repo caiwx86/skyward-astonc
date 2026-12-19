@@ -61,12 +61,11 @@ impl Update {
     /// authoritative sign is the Android release in post-build; a package
     /// that omits it falls back to the displayed version name.
     pub fn is_coloros17(&self) -> bool {
-        if let Some(build) = self.metadata.get("post-build") {
-            if let Some(release) = build.split(':').nth(1).and_then(|p| p.split('/').next()) {
-                if let Ok(release) = release.split('.').next().unwrap_or("").parse::<u32>() {
-                    return release == 17;
-                }
-            }
+        if let Some(build) = self.metadata.get("post-build")
+            && let Some(release) = build.split(':').nth(1).and_then(|p| p.split('/').next())
+            && let Ok(release) = release.split('.').next().unwrap_or("").parse::<u32>()
+        {
+            return release == 17;
         }
         self.version().is_some_and(|version| {
             version.split(|c: char| !(c.is_ascii_digit() || c == '.')).any(|part| part == "17" || part.starts_with("17."))
