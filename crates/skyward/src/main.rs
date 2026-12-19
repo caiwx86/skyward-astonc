@@ -1019,6 +1019,7 @@ fn adopt_installed_version(props: &std::collections::HashMap<String, String>) ->
         }
         skyward_sys::kmsg(&format!("{name} is the installed system's {value}"))?;
     }
+    Ok(())
 }
 
 /// The recovery service. Its own folder is made and its log kept there from
