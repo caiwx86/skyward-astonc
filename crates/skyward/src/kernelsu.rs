@@ -111,24 +111,40 @@ fn patch(by_name: &Path, resources: &Resources, slot: skyward_vab::Slot, adb: &P
     let modules: Vec<Module<'_>> = held.iter().map(|(kmi, bytes)| Module { kmi, bytes }).collect();
     let partition = by_name.join(format!("{}{}", skyward_kernelsu::INIT_BOOT, slot.suffix()));
     let assets = Assets { init: &init, modules: &modules, daemon: &daemon, manager: &manager };
-    if let Some(kmi) = asked {
-        return skyward_kernelsu::apply(&partition, adb, &assets, &kmi);
+    // The update that just wrote the other slot leaves the partition it
+    // wrote marked read-only, as Android marks a block device it mounts
+    // read-only.  Writing such a block device is refused with EPERM even
+    // though it is not mounted; take the mark off for the patch and put
+    // it back afterwards, as the installer does with the images it writes.
+    let marked = skyward_block::read_only(&partition).with_context(|| format!("ask whether {} is read-only", partition.display()))?;
+    if marked {
+        skyward_block::set_read_only(&partition, false).with_context(|| format!("clear the read-only mark of {}", partition.display()))?;
+        let _ = skyward_sys::kmsg(&format!("kernelsu: {} was marked read-only; the mark is off for the patch", partition.display()));
     }
-    // Auto-detection may give more than one candidate (the target slot's
-    // boot banner and the running kernel). Try each candidate that has a
-    // bundled module instead of giving up on the first mismatch.
-    let candidates = detect_kmis(by_name, slot);
-    if candidates.is_empty() {
-        bail!("the kernel's KMI could not be read; choose a kernel version on the KernelSU page");
-    }
-    for kmi in &candidates {
-        if skyward_kernelsu::module_for(kmi, &modules).is_err() {
-            continue;
+    let outcome = (|| -> Result<skyward_kernelsu::Applied> {
+        if let Some(kmi) = asked {
+            return skyward_kernelsu::apply(&partition, adb, &assets, &kmi);
         }
-        return skyward_kernelsu::apply(&partition, adb, &assets, kmi);
+        // Auto-detection may give more than one candidate (the target slot's
+        // boot banner and the running kernel). Try each candidate that has a
+        // bundled module instead of giving up on the first mismatch.
+        let candidates = detect_kmis(by_name, slot);
+        if candidates.is_empty() {
+            bail!("the kernel's KMI could not be read; choose a kernel version on the KernelSU page");
+        }
+        for kmi in &candidates {
+            if skyward_kernelsu::module_for(kmi, &modules).is_err() {
+                continue;
+            }
+            return skyward_kernelsu::apply(&partition, adb, &assets, kmi);
+        }
+        let carried = modules.iter().map(|m| m.kmi).collect::<Vec<_>>().join(", ");
+        bail!("no KernelSU module for the kernel KMI {}; this recovery carries: {carried}", candidates.join(", "));
+    })();
+    if marked && let Err(e) = skyward_block::set_read_only(&partition, true) {
+        let _ = skyward_sys::kmsg(&format!("kernelsu: {} is left writable: {e:#}", partition.display()));
     }
-    let carried = modules.iter().map(|m| m.kmi).collect::<Vec<_>>().join(", ");
-    bail!("no KernelSU module for the kernel KMI {}; this recovery carries: {carried}", candidates.join(", "));
+    outcome
 }
 
 /// The KMIs the slot's boot kernel and the recovery's own kernel name, in
