@@ -29,14 +29,15 @@ run `50470340622` on `main`:
   from `<kmi>_kernelsu.ko`. The Ace 3's ColorOS 17 kernel is
   `5.15.197-android13-8-...`, so `android13-5.15.ko` is the one it uses.
 - `ksud`: artifact `unpacked-ksud-aarch64-linux-android`.
-- `manager.apk`: artifact `Manager-release`,
-  `BakaSU_v4.2.0-rc3_35337-arm64-v8a-release.apk`, renamed.
+- `manager.apk`: latest BakaSU v1.0.0 release,
+  <https://github.com/Baka-SU/BakaSU/releases/download/v1.0.0/BakaSU_v1.0.0_35341-arm64-v8a-release.apk>,
+  renamed.
 
 ## Adding another KMI
 
 Find the phone's KMI from its kernel banner (`5.15.197-android13-8` →
 `android13-5.15`), download the matching `aarch64-<kmi>-lkm` artifact
 from BakaSU's `build-lkm` workflow and put it in `kmi/<kmi>.ko`. Build
-`ksuinit`, `ksud` and the manager from the same tree so their UAPI
-versions match. No code change is needed: the packer takes every `.ko`
+`ksuinit` and `ksud` from the same tree so their UAPI versions match;
+the manager is the BakaSU v1.0.0 release above. No code change is needed: the packer takes every `.ko`
 in `kmi/` and the page lists them.
