@@ -277,15 +277,26 @@ impl<'a> KeyMint<'a> {
                 // made. Renewing it gives a key for the firmware running
                 // now; the one on disk is left as it is, so nothing of the
                 // phone's own is changed by reading it here.
-                // upgradeKey only takes the key's own authorization
-                // parameters, which are already bound into the blob; the
-                // nonce and the GCM operation parameters are not accepted
-                // here and make the service refuse the renewal. Android's
-                // keystore2 renews a key with no parameters at all, and so
-                // does ephemeral_storage_key above.
+                //
+                // upgradeKey takes what the key was wrapped with that the
+                // blob does not carry itself: the application id, where
+                // one was named. Its own operation parameters (nonce,
+                // block mode, ...) are not accepted there, and ColorOS 16
+                // answers any it is not expecting with INVALID_ARGUMENT;
+                // leaving the application id out leaves the secure world
+                // deriving a different wrapping key for a key bound to one
+                // (the metadata encryption key is bound to its
+                // secdiscardable hash), and it cannot unwrap the blob at
+                // all (INVALID_KEY_BLOB).
                 let renewed = self
-                    .upgrade(key_blob, |call| call.i32(0))
+                    .upgrade(key_blob, |call| Self::upgrade_params(call, app_id))
                     .context("renew the key for the firmware running now")?;
+                // A key already at the running firmware's versions has
+                // nothing to renew, and the service says so with no blob.
+                let renewed = match renewed.is_empty() {
+                    true => key_blob.to_vec(),
+                    false => renewed,
+                };
                 self.begin(&renewed, app_id, nonce, note)?
             }
             Err(e) => return Err(e),
@@ -293,6 +304,19 @@ impl<'a> KeyMint<'a> {
         let mut out = self.update(&operation, body)?;
         out.extend_from_slice(&self.finish(&operation)?);
         Ok(out)
+    }
+
+    /// What `upgradeKey` takes: only the application id the key was
+    /// wrapped with, where one was named, and nothing of the operation's
+    /// own parameters.
+    fn upgrade_params(call: &mut Parcel, app_id: &[u8]) {
+        match app_id.is_empty() {
+            true => call.i32(0),
+            false => {
+                call.i32(1);
+                parameter(call, TAG_APPLICATION_ID, Value::Blob(app_id));
+            }
+        }
     }
 
     /// What the key service has to be told to use an AES-GCM key: how it is
@@ -414,6 +438,33 @@ mod tests {
         let mut out = vec![0x1a];
         out.extend_from_slice(&value.to_be_bytes());
         out
+    }
+
+    #[test]
+    fn an_upgrade_carries_the_application_id_the_key_was_wrapped_with() {
+        let app_id = b"the secdiscardable hash";
+        let mut call = Parcel::call("device");
+        KeyMint::upgrade_params(&mut call, app_id);
+        let mut expected = Vec::new();
+        expected.extend_from_slice(&1i32.to_le_bytes());
+        expected.extend_from_slice(&1i32.to_le_bytes());
+        let start = expected.len();
+        expected.extend_from_slice(&0i32.to_le_bytes());
+        expected.extend_from_slice(&TAG_APPLICATION_ID.to_le_bytes());
+        expected.extend_from_slice(&1i32.to_le_bytes());
+        expected.extend_from_slice(&VALUE_BLOB.to_le_bytes());
+        expected.extend_from_slice(&(app_id.len() as i32).to_le_bytes());
+        expected.extend_from_slice(app_id);
+        while !expected.len().is_multiple_of(4) {
+            expected.push(0);
+        }
+        let size = (expected.len() - start) as i32;
+        expected[start..start + 4].copy_from_slice(&size.to_le_bytes());
+        assert!(call.bytes().ends_with(&expected), "the upgrade carries one application id");
+
+        let mut call = Parcel::call("device");
+        KeyMint::upgrade_params(&mut call, &[]);
+        assert!(call.bytes().ends_with(&0i32.to_le_bytes()), "no binding named leaves the upgrade parameters empty");
     }
 
     #[test]
