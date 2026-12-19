@@ -6,15 +6,53 @@ use crate::package::Update;
 /// Where the recovery ramdisk keeps it.
 pub const PROGRAM: &str = "/system/bin/update_engine_sideload";
 
+/// The payload property some makers' update_engine reads to leave out its
+/// own checks of the package's version and security patch against the
+/// phone. Its sideload program takes an integer and skips those checks
+/// only where it is 1.
+const VERIFY_DISABLE: &str = "oplus_update_engine_verify_disable=1";
+
 /// Its arguments for `update`, read from the file `package`; it writes
-/// its status lines to `status_fd`.
-pub fn arguments(package: &str, update: &Update, status_fd: i32) -> Vec<String> {
+/// its status lines to `status_fd`. `downgrade` is whether the screen
+/// let a package older than the installed system through.
+pub fn arguments(package: &str, update: &Update, status_fd: i32, downgrade: bool) -> Vec<String> {
     vec![
         format!("--payload=file://{package}"),
         format!("--offset={}", update.payload_offset),
-        format!("--headers={}", update.properties),
+        format!("--headers={}", headers(update, downgrade)),
         format!("--status_fd={status_fd}"),
     ]
+}
+
+/// The payload's own properties, with the maker's version checks left out
+/// where a downgrade was allowed. Besides this recovery's checks, an OPlus
+/// update_engine compares the package's `security_patch` and OTA version
+/// with the installed system's and refuses with a generic error 1
+/// ("package param missmatch device, refuse to update") when they went
+/// backwards. The property is the engine's own way to be told to skip
+/// that, so an unknown key is harmless on a phone that has no such check.
+pub fn headers(update: &Update, downgrade: bool) -> String {
+    if !downgrade {
+        return update.properties.clone();
+    }
+    let key = "oplus_update_engine_verify_disable";
+    let mut out = String::new();
+    let mut seen = false;
+    for line in update.properties.lines() {
+        match line.split_once('=') {
+            Some((name, _)) if name.trim() == key => {
+                out.push_str(VERIFY_DISABLE);
+                seen = true;
+            }
+            _ => out.push_str(line),
+        }
+        out.push('\n');
+    }
+    if !seen {
+        out.push_str(VERIFY_DISABLE);
+        out.push('\n');
+    }
+    out
 }
 
 /// A line it writes to the status descriptor that matters here.
@@ -121,7 +159,7 @@ mod tests {
             metadata: Metadata::default(),
         };
         assert_eq!(
-            arguments("/sideload/package.zip", &update, 9),
+            arguments("/sideload/package.zip", &update, 9, false),
             [
                 "--payload=file:///sideload/package.zip",
                 "--offset=2365",
@@ -129,6 +167,26 @@ mod tests {
                 "--status_fd=9",
             ]
         );
+    }
+
+    #[test]
+    fn a_downgrade_asks_the_engine_to_skip_the_makers_checks() {
+        let update = |properties: &str| Update {
+            payload_offset: 0,
+            payload_size: 0,
+            properties: properties.into(),
+            metadata: Metadata::default(),
+        };
+        // A package that carries the property turned off has it turned on.
+        let with = update("FILE_SIZE=1\noplus_update_engine_verify_disable=0\nsecurity_patch=2026-10-01\n");
+        assert_eq!(headers(&with, true), "FILE_SIZE=1\noplus_update_engine_verify_disable=1\nsecurity_patch=2026-10-01\n");
+        assert_eq!(arguments("/p", &with, 3, true)[2], "--headers=FILE_SIZE=1\noplus_update_engine_verify_disable=1\nsecurity_patch=2026-10-01\n");
+        // A package without it gets the line added; the other lines stay.
+        let without = update("FILE_HASH=abc=\n");
+        assert_eq!(headers(&without, true), "FILE_HASH=abc=\noplus_update_engine_verify_disable=1\n");
+        // Without the screen's permission nothing is changed.
+        assert_eq!(headers(&with, false), with.properties);
+        assert_eq!(headers(&without, false), "FILE_HASH=abc=\n");
     }
 
     #[test]

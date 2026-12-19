@@ -842,8 +842,11 @@ fn apply<S>(ctx: &Context, mount: &Mount<S>, update: &Update) -> Result<i32> {
     let (status_read, status_write) = pipe()?;
     let status_fd = status_write.as_raw_fd();
     let mut command = std::process::Command::new(ota::PROGRAM);
+    if ctx.options.downgrade {
+        let _ = kmsg("install: a downgrade is allowed, so the maker's own package version checks are left out");
+    }
     command
-        .args(ota::arguments(fuse::PACKAGE, update, status_fd))
+        .args(ota::arguments(fuse::PACKAGE, update, status_fd, ctx.options.downgrade))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
