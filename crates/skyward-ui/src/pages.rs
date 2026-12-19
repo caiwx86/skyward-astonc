@@ -122,6 +122,8 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::WlanPassword => wlan_password(cx),
         Screen::WlanNetwork => wlan_network(cx),
         Screen::WlanAdd => wlan_add(cx),
+        Screen::Network => network(cx),
+        Screen::NetworkUrl => network_url(cx),
     }
 }
 
@@ -2477,6 +2479,7 @@ pub fn advanced(cx: &Ctx) -> Frame {
         Row::new(l.pick(texts::page::FILESYSTEMS)).icon(RED, Icon::Mount),
         Row::new(l.pick(texts::page::LOGS)).icon(ORANGE, Icon::Log),
         Row::new(l.pick(texts::page::UPDATE)).icon(GREEN, Icon::Layers).trail(Trail::Value(update_value(cx))),
+        Row::new(l.pick(texts::page::NETWORK)).icon(BLUE, Icon::Globe),
     ]);
     let out = hits(&tools.rows, &[
         Action::Open(Screen::Files),
@@ -2485,6 +2488,7 @@ pub fn advanced(cx: &Ctx) -> Frame {
         Action::Open(Screen::Filesystems),
         Action::Open(Screen::Logs),
         Action::Open(Screen::Update),
+        Action::Open(Screen::Network),
     ]);
     Frame::new(t, fit(c, t, tools.bottom), out, l.pick(texts::page::ADVANCED), top)
 }
@@ -4523,6 +4527,79 @@ pub fn unhandled(cx: &Ctx) -> Frame {
     let y = widgets::section(&mut c, t, f, y, l.pick(texts::common::ACTIONS));
     let y = afterwards(&mut c, t, f, l, y, true, &mut out);
     Frame { back: false, ..Frame::new(t, fit(c, t, y), out, l.pick(texts::unhandled::TITLE), top) }
+}
+
+/// The servers offered over the WLAN: who may reach the phone, the words
+/// the computer is asked for, and the ways to take its logs away or bring
+/// a package in over the air.
+pub fn network(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let top = t.m.content_top;
+    let n = &s.network;
+    let switch = widgets::list(&mut c, t, f, top, &[Row::new(l.pick(texts::network::SERVERS)).trail(Trail::Switch(n.on))]);
+    out.extend(hits(&switch.rows, &[Action::Toggle(Switch::NetTools)]));
+    let mut y = switch.bottom + t.m.card_gap;
+    let address = n.address.clone().unwrap_or_default();
+    if n.on {
+        let ftp = format!("{address}:{}", skyward_net::serve::FTP_PORT);
+        let http = format!("{address}:{}", skyward_net::serve::HTTP_PORT);
+        let adb = format!("{address}:{}", skyward_net::serve::ADB_PORT);
+        let left = n.left.to_string();
+        let info = widgets::list(&mut c, t, f, y, &[
+            Row::new(l.pick(texts::network::ADDRESS)).trail(Trail::Text(&address)),
+            Row::new(l.pick(texts::network::FTP)).trail(Trail::Text(&ftp)),
+            Row::new(l.pick(texts::network::HTTP)).trail(Trail::Text(&http)),
+            Row::new(l.pick(texts::network::ADB)).trail(Trail::Text(&adb)),
+            Row::new(l.pick(texts::network::USER)).trail(Trail::Text(&n.user)),
+            Row::new(l.pick(texts::network::PASSWORD)).trail(Trail::Text(&n.password)),
+            Row::new(l.pick(texts::network::PIN)).trail(Trail::Text(&n.pin)),
+            Row::new(l.pick(texts::network::LEFT)).trail(Trail::Text(&left)),
+        ]);
+        y = info.bottom + t.m.card_gap;
+        let options = widgets::list(&mut c, t, f, y, &[Row::new(l.pick(texts::network::READ_ONLY)).trail(Trail::Switch(s.net_read_only))]);
+        out.extend(hits(&options.rows, &[Action::Toggle(Switch::NetReadOnly)]));
+        y = options.bottom + t.m.card_gap;
+        y = widgets::footnote(&mut c, t, f, y, l.pick(texts::network::PAIRING));
+    } else {
+        y = widgets::paragraph(&mut c, t, f, y, l.pick(texts::network::OFFLINE));
+    }
+    let mut rows = vec![
+        Row::new(l.pick(texts::network::EXPORT_LOGS)),
+        Row::new(l.pick(texts::network::DOWNLOAD_URL)),
+    ];
+    let mut actions = vec![Action::NetLogs, Action::Open(Screen::NetworkUrl)];
+    if let Some(job) = &n.download {
+        let detail = if job.going {
+            texts::network::DOWNLOADING
+        } else if job.failed.is_some() {
+            texts::network::FAILED
+        } else {
+            texts::network::DOWNLOADED
+        };
+        let share = if job.total > 0 { job.done as f32 / job.total as f32 } else { 0.0 };
+        y = widgets::progress_card(&mut c, t, f, y + t.m.card_gap, l.pick(detail), &job.name, Some(share));
+        y += t.m.card_gap;
+        rows.push(Row::new(l.pick(if job.going { texts::network::STOP_DOWNLOAD } else { texts::network::DOWNLOAD_URL })));
+        actions.push(if job.going { Action::StopNetDownload } else { Action::Open(Screen::NetworkUrl) });
+    }
+    let list = widgets::list(&mut c, t, f, y, &rows);
+    out.extend(hits(&list.rows, &actions));
+    Frame::new(t, fit(c, t, list.bottom), out, l.pick(texts::page::NETWORK), top)
+}
+
+/// Where a URL of a package is typed on the screen's own keyboard.
+pub fn network_url(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = page(cx);
+    let mut out = Vec::new();
+    let top = t.m.content_top;
+    let y = widgets::section_first(&mut c, t, f, top, l.pick(texts::network::URL));
+    let field = widgets::text_field(&mut c, t, f, y, &s.net_url, false);
+    widgets::footnote(&mut c, t, f, field.bottom, l.pick(texts::network::HINT));
+    keyboard_hits(&mut c, t, f, s, l.pick(texts::network::DOWNLOADING), &mut out);
+    Frame { caret: Some(field.caret), ..Frame::new(t, c, out, l.pick(texts::page::NETWORK_URL), top) }
 }
 
 #[cfg(test)]

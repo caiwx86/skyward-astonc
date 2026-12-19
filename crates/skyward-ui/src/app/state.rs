@@ -173,6 +173,12 @@ pub struct State {
     /// lock its users' own files wait on.
     pub data: Data,
     pub code: String,
+    /// The URL typed on the network page's own page.
+    pub net_url: Line,
+    /// What the network tools page shows of the servers and download.
+    pub network: NetworkState,
+    /// Whether a computer may only read the shared folder.
+    pub net_read_only: bool,
     /// How the phone's secure hardware turned down the last try at that
     /// screen lock, until another is begun or the wait it asks for is
     /// over.
@@ -377,6 +383,9 @@ impl Default for State {
             system_notice: None,
             data: Data::Closed,
             code: String::new(),
+            net_url: Line::default(),
+            network: NetworkState::default(),
+            net_read_only: false,
             turned_down: None,
             search: Line::default(),
             layer: Layer::Letters,

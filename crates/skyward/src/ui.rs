@@ -7,6 +7,7 @@ use crate::input::{monotonic_ms, Event, Inputs};
 use crate::kernelsu;
 use crate::merge;
 use crate::modules;
+use crate::nettools::{self, NetTools};
 use crate::secret;
 use crate::partwork;
 use crate::pty;
@@ -1480,6 +1481,8 @@ struct Pages<'a> {
     switched: bool,
     /// The DNS servers the network joined gave, for looking names up.
     servers: Servers,
+    /// The servers offered over the WLAN, and a download from a URL.
+    nettools: NetTools,
     /// The WLAN, on a phone whose driver the recovery brings up.
     wlan: Option<wlan::Worker>,
     /// The networks the WLAN was last told to ask for by name in its
@@ -1828,6 +1831,7 @@ impl<'a> Pages<'a> {
             switch_asked: false,
             switched: false,
             servers: Arc::new(Mutex::new(Vec::new())),
+            nettools: NetTools::new(),
             wlan: None,
             named: Vec::new(),
             scanned_at: Instant::now(),
@@ -2053,6 +2057,7 @@ impl<'a> Pages<'a> {
         self.decrypt_told(now)?;
         self.shell_told()?;
         self.take_in(drive_told, now)?;
+        self.nettools_told(now)?;
         self.offer_storage(now)
     }
 
@@ -2260,6 +2265,9 @@ impl<'a> Pages<'a> {
         if let Some(k) = &self.kernelsu_patcher {
             fds.push(k.fd());
         }
+        if let Some(d) = &self.nettools.download {
+            fds.push(d.worker.fd());
+        }
         if let Some(m) = &self.module_installer {
             fds.push(m.fd());
         }
@@ -2288,6 +2296,7 @@ impl<'a> Pages<'a> {
             || self.downloader.is_some()
             || self.skyward_checker.is_some()
             || self.skyward_updater.is_some()
+            || self.nettools.busy()
             || systems_busy;
         let joining = self.app.state.wlan.as_ref().and_then(|w| w.joined.as_ref()).is_some_and(|j| matches!(j.stage, Joining::Joining | Joining::Addressing));
         let running = match &self.shell {
@@ -3500,6 +3509,21 @@ impl Pages<'_> {
             Effect::EnterRecovery => self.enter_recovery()?,
             Effect::FileTransfer(on) => self.file_transfer(on, now)?,
             Effect::Adb(on) => self.adb(on, now)?,
+            Effect::NetTools(on) => self.net_tools(on, now)?,
+            Effect::NetLogs => {
+                let device = self.info.report(&skyward_info::reported_props());
+                let label = self.app.network_export_logs();
+                match export_logs(&skyward_ui::app::LOGS, &device, Path::new(nettools::LOGS), self.app.state.zone()) {
+                    Ok(folder) => self.app.report(&format!("{label}: {}", folder.display()), now),
+                    Err(e) => self.app.report(&format!("{e:#}"), now),
+                }
+            }
+            Effect::NetDownload(url) => {
+                if let Err(e) = self.nettools.download(url, self.servers.clone()) {
+                    self.app.report(&format!("{e:#}"), now);
+                }
+            }
+            Effect::StopNetDownload => self.nettools.stop_download(),
         }
         Ok(Vec::new())
     }
@@ -3836,6 +3860,56 @@ impl Pages<'_> {
                 self.checker = Some(updates::Worker::start(updates::Task::Check { server, probe, installed }, self.servers.clone())?)
             }
             Err(e) => self.app.update_checked(Err(Unanswered::Failed(format!("{e:#}"))), Have::Nothing),
+        }
+        Ok(())
+    }
+
+    /// What the servers and the URL download told since the last turn:
+    /// a bundle whose time ran out or whose WLAN address went away is
+    /// taken off, and the page is told how everything stands.
+    fn nettools_told(&mut self, now: u64) -> Result<()> {
+        let address = self.wlan_address();
+        if self.nettools.address().is_some() && (self.nettools.expired() || self.nettools.address() != address) {
+            self.nettools.stop();
+            let offline = self.app.network_offline();
+            self.app.report(offline, now);
+        }
+        for said in self.nettools.take_events() {
+            self.app.report(&said, now);
+        }
+        self.app.set_network(self.nettools.state(address));
+        Ok(())
+    }
+
+    /// The address the WLAN's joined network gave, where it has one.
+    fn wlan_address(&self) -> Option<std::net::Ipv4Addr> {
+        self.app.state.wlan.as_ref()
+            .and_then(|w| w.joined.as_ref())
+            .and_then(|j| match &j.stage {
+                skyward_net::wlan::Stage::Connected(link) => Some(link.address),
+                _ => None,
+            })
+    }
+
+    /// Turn the network servers on for the WLAN's address, or off.
+    fn net_tools(&mut self, on: bool, now: u64) -> Result<()> {
+        if !on {
+            self.nettools.stop();
+            return Ok(());
+        }
+        let Some(address) = self.wlan_address() else {
+            let offline = self.app.network_offline();
+            self.app.report(offline, now);
+            self.app.set_network(self.nettools.state(None));
+            return Ok(());
+        };
+        let read_only = self.app.state.net_read_only;
+        match self.nettools.start(address, read_only) {
+            Ok(words) => skyward_sys::kmsg(&format!("the network servers are on at {address}:{} for {}", words.ftp_port, words.user))?,
+            Err(e) => {
+                self.app.report(&format!("{e:#}"), now);
+                self.app.set_network(self.nettools.state(Some(address)));
+            }
         }
         Ok(())
     }

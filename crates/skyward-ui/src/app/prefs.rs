@@ -58,6 +58,10 @@ pub enum Switch {
     /// update succeeds.
     AutoKernelSu,
     Wlan,
+    /// The FTP, HTTP and wireless adb servers over the WLAN.
+    NetTools,
+    /// Let the network servers only show files, not change them.
+    NetReadOnly,
     /// Show the password typed rather than a dot for each character.
     ShowPassword,
     /// Keep the time zone the installed system is set to.

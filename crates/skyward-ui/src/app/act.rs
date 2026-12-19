@@ -106,6 +106,8 @@ impl App {
                     Switch::ShowPassword => &mut self.state.show_password,
                     Switch::KeepBackups => &mut self.state.keep_backups,
                     Switch::KeepSystems => &mut self.state.keep_systems,
+                    Switch::NetTools => &mut self.state.network.on,
+                    Switch::NetReadOnly => &mut self.state.net_read_only,
                     Switch::Wlan | Switch::SystemTimeZone => unreachable!("the switch is turned above"),
                 };
                 *on = !*on;
@@ -114,6 +116,7 @@ impl App {
                 match switch {
                     Switch::FileTransfer => return vec![Effect::FileTransfer(now_on)],
                     Switch::Adb => return vec![Effect::Adb(now_on)],
+                    Switch::NetTools => return vec![Effect::NetTools(now_on)],
                     _ => {}
                 }
             }
@@ -499,6 +502,13 @@ impl App {
                 self.refresh();
             }
             // A key let go once the screen lock takes nothing types nothing.
+            Action::NetLogs => return vec![Effect::NetLogs],
+            Action::NetDownload => {
+                let url = self.state.net_url.to_string();
+                let _ = self.back(now);
+                return vec![Effect::NetDownload(url)];
+            }
+            Action::StopNetDownload => return vec![Effect::StopNetDownload],
             Action::Type(_) if self.screen() == Screen::Decrypt && !self.lock_takes() => {}
             Action::Type(cap) if self.screen() == Screen::Terminal => return self.term_typed(cap),
             Action::Type(cap) if self.screen() == Screen::Editor => self.edit_typed(cap),
@@ -792,6 +802,7 @@ impl App {
     pub(super) fn typing(&mut self) -> Option<&mut Line> {
         Some(match self.screen() {
             Screen::Search => &mut self.state.search,
+            Screen::NetworkUrl => &mut self.state.net_url,
             Screen::Editor => return self.state.editor.as_mut().and_then(Editor::bar_field),
             Screen::Rename | Screen::NewFolder | Screen::NewFile => &mut self.state.new_name,
             Screen::WlanPassword => &mut self.state.password,
@@ -942,6 +953,16 @@ impl App {
                             fx.push(self.join_wlan(name.clone().into_bytes(), name, security, password, false));
                             return fx;
                         }
+                    }
+                }
+                Screen::NetworkUrl => {
+                    let url = self.state.net_url.to_string();
+                    if url.is_empty() {
+                        self.say(l.pick(texts::network::ENTER_URL), now)
+                    } else {
+                        let mut fx = self.back(now);
+                        fx.push(Effect::NetDownload(url));
+                        return fx;
                     }
                 }
                 other => unreachable!("{other:?} shows no keyboard"),

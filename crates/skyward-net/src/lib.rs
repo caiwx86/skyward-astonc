@@ -1,3 +1,4 @@
+pub mod adb;
 pub mod dhcp;
 pub mod dns;
 pub mod download;
@@ -8,6 +9,7 @@ pub mod iface;
 pub mod reach;
 pub mod release;
 pub mod saved;
+pub mod serve;
 pub mod sntp;
 pub mod supplicant;
 pub mod wlan;

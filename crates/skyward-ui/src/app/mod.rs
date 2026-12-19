@@ -54,6 +54,7 @@ mod manager;
 mod modules;
 mod mount;
 mod nav;
+mod nettools;
 mod power;
 mod prefs;
 mod reboot;
@@ -82,6 +83,7 @@ pub use install::*;
 pub use manager::*;
 pub use modules::*;
 pub use mount::*;
+pub use nettools::*;
 pub use prefs::*;
 pub use reboot::*;
 pub use relabel::*;
@@ -137,6 +139,10 @@ pub enum Screen {
     BackupJob,
     /// Tools for the experienced: files, a terminal, the logs.
     Advanced,
+    /// The servers offered over the WLAN: FTP, HTTP and a wireless adb.
+    Network,
+    /// Where a URL of a package to download is typed.
+    NetworkUrl,
     Files,
     /// One file, and what can be done with it.
     FileInfo,
@@ -384,6 +390,12 @@ pub enum Action {
     /// Give the root of the system being installed the size at this place
     /// in those offered.
     SystemSize(usize),
+    /// Export the logs into the folder the network servers offer.
+    NetLogs,
+    /// Start downloading the URL the network page's field holds.
+    NetDownload,
+    /// Stop the download from a URL.
+    StopNetDownload,
     /// A key of the on-screen keyboard.
     Type(Cap),
     /// A key of the terminal's row above the keyboard.
@@ -735,6 +747,14 @@ pub enum Effect {
     /// Turn the WLAN on or off; how it stands comes back with
     /// [`App::set_wlan`].
     Wlan(bool),
+    /// Turn the FTP, HTTP and wireless adb servers on or off.
+    NetTools(bool),
+    /// Export the logs where the network servers offer them.
+    NetLogs,
+    /// Download the package at this URL into internal storage.
+    NetDownload(String),
+    /// Stop the download from a URL.
+    StopNetDownload,
     ScanWlan,
     /// Join a network, one that was `hidden` from the scans as it was
     /// joined before among them; once it is joined, what it was joined

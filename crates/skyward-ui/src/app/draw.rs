@@ -847,6 +847,8 @@ mod tests {
             Screen::Erase,
             Screen::CantStart,
             Screen::Unhandled,
+            Screen::Network,
+            Screen::NetworkUrl,
         ];
         for t in [Theme::light(W, H, PPD), Theme::dark(W, H, PPD).pressed()] {
             for screen in screens {

@@ -301,6 +301,56 @@ fn fetch_as<D: Digest>(
     fs::rename(&part, path).with_context(|| format!("name {} {}", part.display(), path.display()))
 }
 
+/// Download a package from a URL whose digest nobody gave beforehand, and
+/// tell the SHA256 of what came. The length the server gives is checked as
+/// [`fetch`] checks it, and what is written is named only once whole.
+pub fn fetch_url(agent: &ureq::Agent, url: &str, path: &Path, stop: &AtomicBool, progress: &mut dyn FnMut(Progress)) -> Result<String> {
+    let part = partial(path);
+    let dir = path.parent().context("a package's path is in a folder")?;
+    fs::create_dir_all(dir).with_context(|| format!("make {}", dir.display()))?;
+    let head = agent.head(url).call().context(Unreached("ask the server about the package"))?;
+    match head.status().as_u16() {
+        200 => {}
+        status => bail!(Refused(status)),
+    }
+    let total = content_length(head.headers()).ok_or(Misdescribed::NoLength)?;
+    let room = skyward_block::mount::space(dir).with_context(|| format!("read the free space of {}", dir.display()))?.available;
+    if total > room {
+        bail!(NoRoom { needed: total, free: room });
+    }
+    let mut response = agent.get(url).call().context(Unreached("start the download"))?;
+    match response.status().as_u16() {
+        200 => {}
+        status => bail!(Refused(status)),
+    }
+    let mut body = response.body_mut().with_config().limit(u64::MAX).reader();
+    let mut file = File::create(&part).with_context(|| format!("open {}", part.display()))?;
+    let mut hash = Sha256::new();
+    let mut buf = vec![0u8; CHUNK];
+    let mut done = 0u64;
+    progress(Progress::Downloading { done, total });
+    while done < total {
+        if stop.load(Ordering::Relaxed) {
+            drop(file);
+            let _ = fs::remove_file(&part);
+            bail!(crate::Stopped);
+        }
+        let n = body.read(&mut buf).context(Unreached("download the package"))?;
+        if n == 0 {
+            return Err(anyhow!("the server stopped sending at {done} of {total} bytes").context(Unreached("download the package")));
+        }
+        let n = n.min((total - done) as usize);
+        file.write_all(&buf[..n]).with_context(|| format!("write {}", part.display()))?;
+        hash.update(&buf[..n]);
+        done += n as u64;
+        progress(Progress::Downloading { done, total });
+    }
+    file.sync_all().with_context(|| format!("write {} through", part.display()))?;
+    drop(file);
+    fs::rename(&part, path).with_context(|| format!("name {} {}", part.display(), path.display()))?;
+    Ok(hex::encode(hash.finalize()))
+}
+
 /// The length a response says its body has.
 pub(crate) fn content_length(headers: &ureq::http::HeaderMap) -> Option<u64> {
     headers.get(ureq::http::header::CONTENT_LENGTH)?.to_str().ok()?.parse().ok()
@@ -367,6 +417,21 @@ mod tests {
 
     fn agent() -> ureq::Agent {
         crate::http::agent(Arc::new(Mutex::new(Vec::new())))
+    }
+
+    #[test]
+    fn a_url_download_tells_the_sha256_of_what_came() {
+        let body: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+        let (url, _) = serving(body.clone(), None);
+        let (dir, path) = package("url");
+        let stop = AtomicBool::new(false);
+        let mut seen = Vec::new();
+        let hex = fetch_url(&agent(), &url, &path, &stop, &mut |p| seen.push(p)).unwrap();
+        assert_eq!(hex, hex::encode(Sha256::digest(&body)));
+        assert_eq!(fs::read(&path).unwrap(), body);
+        assert!(!partial(&path).exists(), "the .part file is renamed away");
+        assert!(seen.iter().any(|p| matches!(p, Progress::Downloading { done, total } if *done == *total)));
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
