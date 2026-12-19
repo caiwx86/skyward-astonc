@@ -495,10 +495,35 @@ fn map_image(name: &str) -> Result<PathBuf> {
 
 /// Put a finished update's leftover state (Cancelled, MergeCompleted) back
 /// to None, where a new update can begin.
+///
+/// /metadata is mounted read-only for the recovery's ordinary life.  The
+/// snapshot files and the state of a finished update can only be removed
+/// while it is writable, so this makes it writable for that and puts it
+/// back read-only however the clearing ended.
 pub fn clear_cancelled_update() -> Result<()> {
-    if let Some(snaps) = Snapshots::lock(true)? {
-        snaps.clear_cancelled()?;
+    clear_cancelled_update_in(Path::new(OTA_DIR), &crate::metadata_writable)
+}
+
+fn clear_cancelled_update_in(dir: &Path, writable: &dyn Fn(bool) -> Result<()>) -> Result<()> {
+    let reading = match Snapshots::lock_in(dir, false) {
+        Ok(snaps) => snaps,
+        Err(e) if e.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == ErrorKind::NotFound) => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    let state = reading.state()?;
+    drop(reading);
+    if !matches!(state, UpdateState::Cancelled | UpdateState::MergeCompleted) {
+        return Ok(());
     }
+
+    writable(true).with_context(|| format!("make {} writable to clear a finished update", dir.display()))?;
+    let outcome = (|| -> Result<()> {
+        let snaps = Snapshots::lock_in(dir, true)?;
+        snaps.clear_cancelled()
+    })();
+    let read_only = writable(false).with_context(|| format!("make {} read-only again", dir.display()));
+    outcome?;
+    read_only?;
     Ok(())
 }
 
@@ -1029,6 +1054,63 @@ mod tests {
         drop(snaps);
         let shared = Snapshots::lock_in(&dir, false).expect("the lock is let go with the handle");
         assert!(shared.write_update(&begun, &tell).is_err(), "a shared lock writes nothing");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn clearing_a_finished_update_writes_its_snapshots_under_a_writable_metadata() {
+        let dir = scratch("clearcancelled");
+        {
+            let snaps = Snapshots::lock_in(&dir, true).unwrap();
+            snaps
+                .write_update(
+                    &UpdateStatus { state: UpdateState::MergeCompleted as i32, merge_phase: MergePhase::SecondPhase as i32, ..UpdateStatus::default() },
+                    &|_| Ok(()),
+                )
+                .unwrap();
+            snaps
+                .write_status(&SnapshotStatus {
+                    name: "my_engineering_b".into(),
+                    state: PartState::MergeCompleted as i32,
+                    ..SnapshotStatus::default()
+                })
+                .unwrap();
+            fs::write(dir.join(SOURCE), "_b").unwrap();
+            fs::write(dir.join(WITHOUT_SLOT_SWITCH), "").unwrap();
+        }
+        let calls = std::cell::RefCell::new(Vec::new());
+        clear_cancelled_update_in(&dir, &|writable| {
+            calls.borrow_mut().push(writable);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(calls.borrow().as_slice(), &[true, false], "writable to clear, read-only again");
+        let snaps = Snapshots::lock_in(&dir, true).unwrap();
+        assert_eq!(state_of(&snaps.update().unwrap()).unwrap(), UpdateState::None);
+        assert!(!dir.join(SNAPSHOTS).join("my_engineering_b").exists());
+        assert!(!dir.join(SOURCE).exists());
+        assert!(!dir.join(WITHOUT_SLOT_SWITCH).exists());
+        drop(snaps);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn clearing_leaves_a_waiting_update_alone_and_does_not_remount_metadata() {
+        let dir = scratch("clearwaiting");
+        {
+            let snaps = Snapshots::lock_in(&dir, true).unwrap();
+            snaps
+                .write_update(&UpdateStatus { state: UpdateState::Unverified as i32, ..UpdateStatus::default() }, &|_| Ok(()))
+                .unwrap();
+        }
+        let calls = std::cell::RefCell::new(Vec::new());
+        clear_cancelled_update_in(&dir, &|writable| {
+            calls.borrow_mut().push(writable);
+            Ok(())
+        })
+        .unwrap();
+        assert!(calls.borrow().is_empty(), "an update in flight is not cleared, and /metadata is not remounted");
+        assert_eq!(state_of(&Snapshots::lock_in(&dir, true).unwrap().update().unwrap()).unwrap(), UpdateState::Unverified);
         fs::remove_dir_all(&dir).unwrap();
     }
 }
