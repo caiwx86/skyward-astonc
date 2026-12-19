@@ -1340,7 +1340,7 @@ pub fn run(cfg: &DeviceConfig, programs: &[Service], font: &Path, mono: &Path, k
                 // then one every minute are logged, so a fault that stays
                 // does not flood the kernel log.
                 failures += 1;
-                if failures <= 3 || failures % 300 == 0 {
+                if failures <= 3 || failures.is_multiple_of(300) {
                     let _ = skyward_sys::kmsg(&format!("a page turn failed ({failures}): {e:#}"));
                 }
                 std::thread::sleep(std::time::Duration::from_millis(200));
