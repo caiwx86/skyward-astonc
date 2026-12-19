@@ -57,6 +57,22 @@ impl Update {
     /// Whether the system it installs needs all user data erased before it
     /// starts, as the package says in its description or in what it hands
     /// update_engine.
+    /// Whether the package installs a ColorOS 17 (Android 17) system. The
+    /// authoritative sign is the Android release in post-build; a package
+    /// that omits it falls back to the displayed version name.
+    pub fn is_coloros17(&self) -> bool {
+        if let Some(build) = self.metadata.get("post-build") {
+            if let Some(release) = build.split(':').nth(1).and_then(|p| p.split('/').next()) {
+                if let Ok(release) = release.split('.').next().unwrap_or("").parse::<u32>() {
+                    return release == 17;
+                }
+            }
+        }
+        self.version().is_some_and(|version| {
+            version.split(|c: char| !(c.is_ascii_digit() || c == '.')).any(|part| part == "17" || part.starts_with("17."))
+        })
+    }
+
     pub fn wipes(&self) -> bool {
         self.metadata.get("ota-wipe") == Some("yes") || self.properties.lines().any(|l| l.trim() == "POWERWASH=1")
     }
@@ -368,6 +384,17 @@ post-build-incremental=V.33b0c14-cf643a-d39add
         assert_eq!(update_with(&named, PROPERTIES_TEXT).version(), Some("PKR110_17.0.0.102(CN01)"));
         let shown = format!("{named}version_name_show=17.0.0.102\n");
         assert_eq!(update_with(&shown, PROPERTIES_TEXT).version(), Some("17.0.0.102"), "the name meant to be shown comes first");
+    }
+
+    #[test]
+    fn a_coloros17_package_names_its_android_release() {
+        let build17 = "post-build=OnePlus/PJE110/OP5CF9L1:17/TP1A.220905.001/U.55827ba:user/release-keys\n";
+        assert!(update_with(build17, PROPERTIES_TEXT).is_coloros17());
+        let build16 = build17.replace(":17/", ":16/");
+        assert!(!update_with(&build16, PROPERTIES_TEXT).is_coloros17());
+        assert!(update_with("version_name_show=PJE110_17.0.1.200(CN01)\n", PROPERTIES_TEXT).is_coloros17());
+        assert!(update_with("version_name_show=17.0.0.102\n", PROPERTIES_TEXT).is_coloros17());
+        assert!(!update_with("version_name_show=OS3.0.306.0.WMACNXM\n", PROPERTIES_TEXT).is_coloros17());
     }
 
     #[test]

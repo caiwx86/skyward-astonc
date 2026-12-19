@@ -625,10 +625,39 @@ fn update_system<S>(ctx: &mut Context, mount: &Mount<S>, update: &Update) -> Res
             if let Some(kept) = &kept {
                 reflash(ctx, kept, Ok(slot.other()));
             }
+            if update.is_coloros17() {
+                // The official ColorOS 17 package carries these two images;
+                // Skyward's bundled copies go onto the slot it just wrote.
+                // Failure here must not turn a good update into a failed one.
+                if let Err(e) = flash_coloros17_images(ctx, slot.other()) {
+                    let _ = kmsg(&format!("install: the ColorOS 17 images were not written: {e:#}"));
+                }
+            }
             Done::Decided(Outcome::Installed { slot: slot.other(), wipe })
         }
         code => Done::Engine(code),
     })
+}
+
+/// After a ColorOS 17 update goes into `slot`, write the bundled `abl` and
+/// `engineering_cdt` images to that slot's matching block devices. They
+/// are plain partition images; `write_unmounted` handles a read-only
+/// block device and reads the result back.
+fn flash_coloros17_images(ctx: &Context, slot: Slot) -> Result<()> {
+    let dir = Path::new(skyward_block::BY_NAME);
+    for (partition, path) in [
+        ("abl", skyward_config::ramdisk::COLOROS17_ABL),
+        ("engineering_cdt", skyward_config::ramdisk::COLOROS17_ENGINEERING_CDT),
+    ] {
+        let mut file = File::open(path).with_context(|| format!("open {path}"))?;
+        let len = file.metadata()?.len();
+        let device = image::device(dir, partition, slot);
+        let layout = Layout::whole(len);
+        write_unmounted(ctx, &mut file, &layout, std::slice::from_ref(&device))
+            .with_context(|| format!("write {partition} to slot {}", slot.suffix()))?;
+        let _ = kmsg(&format!("install: ColorOS 17 {partition} written to {}", device.display()));
+    }
+    Ok(())
 }
 
 /// This recovery, held before an install writes, when the screen asked to

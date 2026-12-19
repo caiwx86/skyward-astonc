@@ -24,6 +24,10 @@ pub mod ramdisk {
     pub const KSU_MODULES: &str = "skyward/kernelsu/kmi";
     pub const KSU_DAEMON: &str = "skyward/kernelsu/ksud";
     pub const KSU_MANAGER: &str = "skyward/kernelsu/manager.apk";
+    /// The ColorOS 17 compatibility images: written to the slot's `abl` and
+    /// `engineering_cdt` partitions after a ColorOS 17 system is installed.
+    pub const COLOROS17_ABL: &str = "skyward/coloros17/abl.img";
+    pub const COLOROS17_ENGINEERING_CDT: &str = "skyward/coloros17/engineering_cdt.img";
     /// Where KernelSU keeps its state on the phone's data partition.
     pub const KSU_ADB: &str = "/data/adb";
     /// The recovery service binary init starts.

@@ -75,6 +75,11 @@ enum Cmd {
         /// or by hand.
         #[arg(long)]
         kernel_su: Option<PathBuf>,
+        /// A folder holding the ColorOS 17 compatibility images, `abl.img`
+        /// and `engineering_cdt.img`, written to the new slot's matching
+        /// partitions after a ColorOS 17 system update is installed.
+        #[arg(long)]
+        coloros17: Option<PathBuf>,
         #[arg(long)]
         out: PathBuf,
     },
@@ -132,7 +137,7 @@ fn main() -> Result<()> {
             img.kernel = BootImage::read(&kernel)?.kernel;
             write(&out, &img, &img.to_bytes()?)
         }
-        Cmd::Recovery { stock, binary, system_init, config, font, mono, mono_license, kernel_su, out } => {
+        Cmd::Recovery { stock, binary, system_init, config, font, mono, mono_license, kernel_su, coloros17, out } => {
             let size = partition_size(&stock)?;
             let mut img = BootImage::read(&stock)?;
             let mut rd = Ramdisk::decode(&img.ramdisk)?;
@@ -190,6 +195,10 @@ fn main() -> Result<()> {
                     let kmi = path.file_stem().context("a module has no name")?.to_string_lossy();
                     rd.add(&format!("{}/{kmi}.ko", paths::KSU_MODULES), 0o644, read(&path)?)?;
                 }
+            }
+            if let Some(dir) = &coloros17 {
+                rd.add(paths::COLOROS17_ABL, 0o644, read(&dir.join("abl.img"))?)?;
+                rd.add(paths::COLOROS17_ENGINEERING_CDT, 0o644, read(&dir.join("engineering_cdt.img"))?)?;
             }
             // A stock ramdisk may run logd without any scheduling profiles,
             // and logd stops as soon as it cannot find the one it asks for.
