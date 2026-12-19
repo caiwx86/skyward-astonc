@@ -299,7 +299,7 @@ impl Phone {
         waiting.extend(self.expand(HARDWARE_SCRIPT));
         for partition in &self.partitions {
             let folder = format!("/{}/{SCRIPTS}", partition.name);
-            waiting.extend(self.scripts_in(&folder)?);
+            waiting.extend(self.scripts_in(&folder));
         }
         let mut read = HashSet::new();
         while let Some(path) = waiting.pop_front() {
@@ -308,15 +308,27 @@ impl Phone {
             }
             let Some(file) = self.locate(&path) else { continue };
             if file.is_dir() {
-                waiting.extend(self.scripts_in(&path)?);
+                waiting.extend(self.scripts_in(&path));
                 continue;
             }
             let text = match fs::read_to_string(&file) {
                 Ok(text) => text,
                 Err(e) if e.kind() == ErrorKind::NotFound => continue,
-                Err(e) => return Err(e).with_context(|| format!("read {}", file.display())),
+                // One damaged or unreadable script among the phone's own
+                // leaves its programs out, as init leaves out a script it
+                // cannot read; the key service's script must still be read.
+                Err(e) => {
+                    let _ = skyward_sys::kmsg(&format!("script {} not read: {e:#}", file.display()));
+                    continue;
+                }
             };
-            let script = script::read(&text).with_context(|| format!("read {path}"))?;
+            let script = match script::read(&text).with_context(|| format!("read {path}")) {
+                Ok(script) => script,
+                Err(e) => {
+                    let _ = skyward_sys::kmsg(&format!("script {path} not understood: {e:#}"));
+                    continue;
+                }
+            };
             waiting.extend(script.imports.iter().filter_map(|import| self.expand(import)));
             self.actions.extend(script.actions);
             for mut program in script.programs {
@@ -333,13 +345,19 @@ impl Phone {
 
     /// The scripts directly in `folder`, as the phone's scripts would name
     /// them, in the order of their names; none where the partition has no
-    /// such folder.
-    fn scripts_in(&self, folder: &str) -> Result<Vec<String>> {
+    /// such folder or it cannot be read.
+    fn scripts_in(&self, folder: &str) -> Vec<String> {
         let names = match self.locate(folder) {
-            Some(at) => files_in(&at, "rc")?,
+            Some(at) => match files_in(&at, "rc") {
+                Ok(names) => names,
+                Err(e) => {
+                    let _ = skyward_sys::kmsg(&format!("scripts in {folder} not listed: {e:#}"));
+                    Vec::new()
+                }
+            },
             None => Vec::new(),
         };
-        Ok(names.into_iter().map(|name| format!("{folder}/{name}")).collect())
+        names.into_iter().map(|name| format!("{folder}/{name}")).collect()
     }
 
     /// The files the phone's init puts in the place of others as the phone
@@ -378,19 +396,47 @@ impl Phone {
             if folder.join(&main).is_file() {
                 files.push(main);
             }
-            files.extend(files_in(&folder.join("manifest"), "xml")?.into_iter().map(|file| format!("manifest/{file}")));
+            match files_in(&folder.join("manifest"), "xml") {
+                Ok(manifests) => files.extend(manifests.into_iter().map(|file| format!("manifest/{file}"))),
+                Err(e) => {
+                    let _ = skyward_sys::kmsg(&format!("descriptions in {} not listed: {e:#}", folder.join("manifest").display()));
+                }
+            }
             for file in files {
                 let named = format!("/{name}/{DESCRIPTIONS}/{file}");
                 let in_its_place = put.get(&named).cloned();
                 let at = match &in_its_place {
-                    Some(other) => self.locate(other).with_context(|| format!("{other}, which the phone puts in the place of {named}, is on no partition read"))?,
+                    Some(other) => match self.locate(other) {
+                        Some(at) => at,
+                        None => {
+                            let _ = skyward_sys::kmsg(&format!("{other}, which the phone puts in the place of {named}, is on no partition read"));
+                            continue;
+                        }
+                    },
                     None => folder.join(&file),
                 };
-                let text = fs::read_to_string(&at).with_context(|| format!("read {}", at.display()))?;
+                // One damaged description among the phone's own leaves out
+                // only the services it tells of, not every service the
+                // phone describes: the key service's description has to
+                // still be read.
+                let text = match fs::read_to_string(&at) {
+                    Ok(text) => text,
+                    Err(e) => {
+                        let _ = skyward_sys::kmsg(&format!("description {named} not read: {e:#}"));
+                        continue;
+                    }
+                };
                 if text.trim().is_empty() {
                     continue;
                 }
-                for described in description::read(&text).with_context(|| format!("read {}", in_its_place.as_deref().unwrap_or(&named)))? {
+                let described = match description::read(&text).with_context(|| format!("read {}", in_its_place.as_deref().unwrap_or(&named))) {
+                    Ok(described) => described,
+                    Err(e) => {
+                        let _ = skyward_sys::kmsg(&format!("description {named} not understood: {e:#}"));
+                        continue;
+                    }
+                };
+                for described in described {
                     self.services.push(Service { described, file: named.clone() });
                 }
             }
@@ -452,5 +498,27 @@ mod tests {
         assert_eq!(phone.holds(&triggers(&["init", "property:vendor.ese.strongbox=NXP"])), Happens::Maybe, "one a program may set while it runs");
         assert_eq!(phone.holds(&triggers(&["property:sys.boot_completed=1", "property:ro.boot.hwc=CN"])), Happens::No);
         assert_eq!(phone.holds(&triggers(&["charger"])), Happens::No, "nothing that happens as every phone starts");
+    }
+
+    #[test]
+    fn one_damaged_script_or_description_leaves_out_only_what_it_tells_of() {
+        let dir = tempfile::tempdir().unwrap();
+        let vendor = dir.path().join("vendor");
+        fs::create_dir_all(vendor.join("etc/init/hw")).unwrap();
+        fs::write(vendor.join("etc/init/hw/init.qcom.rc"), "import /vendor/etc/init/keymint.rc\n").unwrap();
+        fs::write(vendor.join("etc/init/keymint.rc"), "service vendor.keymint /vendor/bin/hw/android.hardware.security.keymint-service-qti\n").unwrap();
+        fs::write(vendor.join("etc/init/bad.rc"), "service\n").unwrap();
+        fs::create_dir_all(vendor.join("etc/vintf/manifest")).unwrap();
+        fs::write(
+            vendor.join("etc/vintf/manifest.xml"),
+            "<manifest version=\"1.0\" type=\"device\"><hal format=\"aidl\"><name>android.hardware.security.keymint</name><fqname>IKeyMintDevice/default</fqname></hal></manifest>",
+        )
+        .unwrap();
+        fs::write(vendor.join("etc/vintf/manifest/bad.xml"), "<manifest><hal>").unwrap();
+        let partition = Partition { name: "vendor".into(), mounted: vendor.clone(), at: vendor };
+        let properties = [("ro.boot.hardware", "qcom")].map(|(n, v)| (n.to_string(), v.to_string())).into_iter().collect();
+        let phone = Phone::read(vec![partition], properties, None).unwrap();
+        assert!(phone.programs.iter().any(|p| p.name == "vendor.keymint"), "the sound script is still read");
+        assert!(phone.services.iter().any(|s| s.described.name() == "android.hardware.security.keymint.IKeyMintDevice/default"), "the sound manifest is still read");
     }
 }

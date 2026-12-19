@@ -17,9 +17,9 @@ skyward-config = { path = "../skyward-config" }
 # The name of the secure element service a phone's weaver may go through,
 # which the recovery serves.
 skyward-omapi = { path = "../skyward-omapi" }
+# What a phone's own files that cannot be read leave out goes to the
+# kernel log, so that one damaged file is seen without costing the keys.
+skyward-sys = { path = "../skyward-sys" }
 
 [dev-dependencies]
-# Looks the accounts the programs run as up as the recovery does on the
-# phone, in the phone's own lists of them.
-skyward-sys = { path = "../skyward-sys" }
 tempfile = "3.27.0"

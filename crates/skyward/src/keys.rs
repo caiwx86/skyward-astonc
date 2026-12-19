@@ -38,7 +38,12 @@ pub fn found(slot: skyward_vab::Slot, libraries: Option<&Path>) -> Result<Found>
     let mut phone = read(slot, libraries)?;
     let unnamed = naming::steps(&phone)?;
     if !unnamed.is_empty() {
-        name(&unnamed)?;
+        // A program the phone's init runs to name its build that cannot run
+        // here leaves its name unset, as init leaves it when the program
+        // ends otherwise; the key service still has to be found and started.
+        if let Err(e) = name(&unnamed) {
+            let _ = skyward_sys::kmsg(&format!("the phone's init names were not all set: {e:#}"));
+        }
         phone = read(slot, libraries)?;
     }
     Ok(Found { described: phone.told_of(), steps: secure::steps(&phone) })
@@ -77,15 +82,15 @@ fn read(slot: skyward_vab::Slot, libraries: Option<&Path>) -> Result<Phone> {
 fn name(does: &[Does]) -> Result<()> {
     for one in does {
         match one {
-            Does::Run(program) => {
-                let status = crate::services::once(program)?;
-                skyward_sys::kmsg(&format!("ran {} {}, which ended: {status}", program.service.path, program.service.args.join(" ")))?;
-            }
+            Does::Run(program) => match crate::services::once(program) {
+                Ok(status) => skyward_sys::kmsg(&format!("ran {} {}, which ended: {status}", program.service.path, program.service.args.join(" ")))?,
+                Err(e) => skyward_sys::kmsg(&format!("{} could not be run to name the build: {e:#}", program.service.path))?,
+            },
             Does::Set { name, value } => match phone::expand(value, skyward_sys::prop) {
-                Some(value) => {
-                    skyward_sys::set_prop(name, &value)?;
-                    skyward_sys::kmsg(&format!("{name} is {value}, as the phone's init sets it"))?;
-                }
+                Some(value) => match skyward_sys::set_prop(name, &value) {
+                    Ok(()) => skyward_sys::kmsg(&format!("{name} is {value}, as the phone's init sets it"))?,
+                    Err(e) => skyward_sys::kmsg(&format!("{name} could not be set to {value}: {e:#}"))?,
+                },
                 None => skyward_sys::kmsg(&format!("{name} stays unset, as the phone's init leaves it: nothing has set what {value} names"))?,
             },
         }

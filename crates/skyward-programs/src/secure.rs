@@ -192,17 +192,23 @@ enum Ready {
 pub fn steps(phone: &Phone) -> Result<Vec<Step>> {
     let mut out = Vec::new();
     let start = |out: &mut Vec<Step>, started: Started| out.push(Step::Start(Box::new(started)));
-    if let Some(listeners) = named(phone, LISTENERS)? {
+    if let Ok(Some(listeners)) = named(phone, LISTENERS) {
         start(&mut out, started(phone, listeners, Ready::Property(LISTENERS_READY), Vec::new()));
     }
     for opener in OPENERS {
-        if let Some(program) = named(phone, opener)? {
+        if let Ok(Some(program)) = named(phone, opener) {
             start(&mut out, started(phone, program, Ready::Nothing, Vec::new()));
         }
     }
 
     ensure!(described(phone, Kind::Aidl, KEYS).is_some(), "the phone describes no {KEYS}");
-    let keys = behind(phone, "the key service", KEYS, |file| file.contains("keymint") && !file.contains("strongbox"))?;
+    let keys = match behind(phone, "the key service", KEYS, |file| file.contains("keymint") && !file.contains("strongbox")) {
+        Ok(keys) => keys,
+        Err(e) => match phone.programs.iter().filter(|p| file_name(p).contains("keymint") && !file_name(p).contains("strongbox")).collect::<Vec<_>>()[..] {
+            [keys] => keys,
+            _ => return Err(e),
+        },
+    };
     let with_keys = |d: &Described| d.instance == INSTANCE && KEY_PACKAGES.contains(&d.package.as_str());
     start(&mut out, started(phone, keys, Ready::Service(KEYS.into()), besides(phone, keys, KEYS, with_keys)));
 

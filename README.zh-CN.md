@@ -142,10 +142,11 @@ Skyward 启动时会自动比对：data key 的 `BOOT_PATCHLEVEL` 高于当前�
   `usable` 遇到 `KEY_REQUIRES_UPGRADE`（-62）或 `INVALID_ARGUMENT`（-38）时会
   自动 `upgradeKey` 后重试一次，兼容只带回 ApplicationId、带 GCM 参数、带
   PURPOSE 的 GCM 参数三种形式，以及返回空 blob 或 null blob 表示无需变更。
-- 恢复启动时固件加载、额外挂载、内核模块加载、文件交接、单个密钥服务程序
-  （qseecomd/ssgtzd、凭据服务、weaver、boot control 等）失败都只写入内核日志，
-  不再阻断 key 服务与 data 解密页；未挂载分区的脚本和描述被跳过，其余分区的
-  密钥服务照常启动。
+- 恢复启动时固件加载、额外挂载、内核模块加载、文件交接、硬件服务目录与描述发布、
+  库放置、单个密钥服务程序（qseecomd/ssgtzd、凭据服务、weaver、boot control 等）
+  失败都只写入内核日志，不再阻断 key 服务与 data 解密页；未挂载分区的脚本和描述
+  被跳过。系统属性文件、init `.rc` 脚本、vintf 描述文件中任意一个损坏或读不出时，
+  只跳过那一个文件，其余分区的密钥服务照常启动；init 命名程序失败也继续。
 - 若挂载 `vendor_dlkm_a` 报 `block count ... exceeds size of device`，说明该槽
   super 里的 vendor_dlkm 内容与文件系统大小不符。按对应原厂包的 vendor_dlkm
   镜像，按它的 LP extents 写回即可恢复；之后 data 解密可正常打开。

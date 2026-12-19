@@ -556,10 +556,28 @@ fn load_modules(cfg: &DeviceConfig, names: &[String]) -> Result<Vec<PathBuf>> {
 /// be made out, the phone's devices are up before that is said.
 #[cfg(target_os = "android")]
 fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Found>) -> Result<()> {
-    let nodes = skyward_sys::ueventd::apply()?;
-    skyward_sys::kmsg(&format!("{nodes} device nodes given the owner their phone describes"))?;
-    let props = skyward_info::installed_props(slot)?;
-    adopt_installed_version(&props)?;
+    match skyward_sys::ueventd::apply() {
+        Ok(nodes) => skyward_sys::kmsg(&format!("{nodes} device nodes given the owner their phone describes"))?,
+        Err(e) => skyward_sys::kmsg(&format!("the device nodes were not given the owner their phone describes: {e:#}"))?,
+    }
+    // Nothing of the phone's own files being readable must keep the key
+    // service from being started: the data partition opens with the key
+    // service alone. Every step that only feeds a program keeps going on
+    // what it could read, and says in the kernel log what it left out.
+    let props = match skyward_info::installed_props(slot) {
+        Ok(props) => props,
+        Err(e) => {
+            skyward_sys::kmsg(&format!("the installed system's properties were not read: {e:#}"))?;
+            std::collections::HashMap::new()
+        }
+    };
+    if let Err(e) = adopt_installed_version(&props) {
+        skyward_sys::kmsg(&format!("the installed system's versions were not adopted: {e:#}"))?;
+    }
+    // Before anything slow starts: where the data key is bound to a newer
+    // boot patch than this slot's boot image gives, start the slot that
+    // gives it. Nothing below can make this slot's key usable instead.
+    align_boot_slot_to_data_key();
     // Without logd the phone's own programs still run, and only what they
     // log is lost, so why it did not start goes to the kernel log.
     if let Some(logd) = &cfg.logd
@@ -583,7 +601,13 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
             Err(e) => skyward_sys::kmsg(&format!("{name} not mounted: {e:#}"))?,
         }
     }
-    let folders = module_folders(cfg)?;
+    let folders = match module_folders(cfg) {
+        Ok(folders) => folders,
+        Err(e) => {
+            skyward_sys::kmsg(&format!("the module folders are not known: {e:#}"))?;
+            Vec::new()
+        }
+    };
     for name in &cfg.modules.load {
         match skyward_modules::load(&folders, std::slice::from_ref(name)) {
             Ok(paths) => {
@@ -617,8 +641,10 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
     // The programs that use the phone's keys are linked against libraries
     // the recovery's own folder does not hold, so these are in place before
     // any of them starts.
-    if let Some(libraries) = &cfg.libraries {
-        place_libraries(libraries)?;
+    if let Some(libraries) = &cfg.libraries
+        && let Err(e) = place_libraries(libraries)
+    {
+        skyward_sys::kmsg(&format!("the phone's own libraries were not put beside the recovery's: {e:#}"))?;
     }
     // What the phone describes is known wherever its partitions could be
     // read at all; what they say of its keys may still not be.
@@ -633,8 +659,10 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
     let programs = || services.iter().map(|p| &p.service).chain(&key_programs);
     let hardware: Vec<String> = programs().filter_map(|s| s.ready_hardware_service.clone()).collect();
     if !hardware.is_empty() {
-        secure::prepare_hardware_directory(&hardware)?;
-        skyward_sys::kmsg("the directory for the phone's hardware services can run")?;
+        match secure::prepare_hardware_directory(&hardware) {
+            Ok(()) => skyward_sys::kmsg("the directory for the phone's hardware services can run")?,
+            Err(e) => skyward_sys::kmsg(&format!("the directory for the phone's hardware services cannot run: {e:#}"))?,
+        }
     }
     // A program that registers with the service directory needs the
     // directory to know the phone describes what it registers, and so does
@@ -655,8 +683,10 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
     let mut told = registering.clone();
     told.extend(described.into_iter().filter(|name| !registering.contains(name)));
     if !told.is_empty() {
-        secure::publish_descriptions(&told)?;
-        skyward_sys::kmsg(&format!("the service directory is told of {} of the phone's own services", told.len()))?;
+        match secure::publish_descriptions(&told) {
+            Ok(()) => skyward_sys::kmsg(&format!("the service directory is told of {} of the phone's own services", told.len()))?,
+            Err(e) => skyward_sys::kmsg(&format!("the service directory was not told of the phone's own services: {e:#}"))?,
+        }
     }
     let libraries = match secure::libraries() {
         Ok(libraries) => libraries,
@@ -673,18 +703,22 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
             skyward_sys::kmsg(&format!("the phone's program {} did not start: {e:#}", service.service.path))?;
         }
     }
-    let steps = found.context("make out from the phone's partitions how its keys are used")?;
-    for line in keys::describe(&steps) {
-        skyward_sys::kmsg(&format!("for the phone's keys: {}", line.replace("\n  ", ", ")))?;
-    }
-    let keys_started = keys::start(&steps, &folders);
-    align_boot_slot_to_data_key();
-    if let Err(e) = keys_started {
-        // What the data partition needs beyond the key service itself --
-        // the credential service, the weaver and the boot control -- may
-        // fail without taking the decryption page down; whoever tries the
-        // keys will be told what is missing there.
-        skyward_sys::kmsg(&format!("not every program for the phone's keys came up: {e:#}"))?;
+    match found {
+        Ok(steps) => {
+            for line in keys::describe(&steps) {
+                skyward_sys::kmsg(&format!("for the phone's keys: {}", line.replace("\n  ", ", ")))?;
+            }
+            if let Err(e) = keys::start(&steps, &folders) {
+                // What the data partition needs beyond the key service itself
+                // -- the credential service, the weaver and the boot control
+                // -- may fail without taking the decryption page down; whoever
+                // tries the keys will be told what is missing there.
+                skyward_sys::kmsg(&format!("not every program for the phone's keys came up: {e:#}"))?;
+            }
+        }
+        Err(e) => {
+            skyward_sys::kmsg(&format!("what the phone's keys need could not be made out: {e:#}"))?;
+        }
     }
     let agreed = agree_on_the_notes_key(&registering);
     // Give the WLAN driver a bounded chance to write fs_ready before the
