@@ -584,7 +584,7 @@ pub fn registered(name: &str) -> bool {
 pub fn registered_hardware(name: &str) -> bool {
     let Some((interface, instance)) = name.rsplit_once('/') else { return false };
     match skyward_binder::driver::Binder::hardware() {
-        Ok(binder) => matches!(skyward_binder::hidl::find(&binder, interface, instance), Ok(Some(_))),
+        Ok(binder) => matches!(skyward_binder::hidl::listed(&binder, interface, instance), Ok(true)),
         Err(_) => false,
     }
 }

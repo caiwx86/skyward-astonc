@@ -98,6 +98,12 @@ const VENDOR_LIBRARIES: [&str; 3] = ["/system/lib64", "/vendor/lib64", "/vendor/
 const ODM_LIBRARIES: [&str; 4] = ["/system/lib64", "/vendor/lib64", "/vendor/lib64/hw", "/odm/lib64"];
 const SYSTEM_LIBRARIES: [&str; 3] = ["/mnt/system/system/lib64/bootstrap", "/mnt/system/system/lib64", "/mnt/system_ext/lib64"];
 
+/// ColorOS 16's hwservicemanager needs the libc++ in the ART bundle, which
+/// exports __libcpp_verbose_abort and is not shadowed by vndk's libbase
+/// when loaded by absolute path with LD_PRELOAD (putting the whole ART
+/// lib64 directory on LD_LIBRARY_PATH breaks libcutils' Trim lookup).
+const ART_LIBCPP: &str = "/apex/com.android.art/lib64/libc++.so";
+
 /// The installed system's folders, where a program on the vendor or the
 /// odm partition finds the few libraries it asks for that none of its own
 /// folders has: the ones Android lets such a program share with the
@@ -117,8 +123,21 @@ pub(crate) fn libraries_of(path: &str, bundle: Option<&Path>) -> Vec<String> {
         Some("odm") => (&ODM_LIBRARIES, &SHARED_LIBRARIES),
         _ => (&SYSTEM_LIBRARIES, &[]),
     };
+    // ColorOS 16's hwservicemanager needs a libc++ that exports
+    // __libcpp_verbose_abort; neither the recovery's own nor the vndk33
+    // bundle's libc++.so does. Where the ART bundle is open, `started`
+    // sets LD_PRELOAD to its libc++.so (above). If not, fall back to the
+    // installed system's compatibility libc++ folder before the bundle.
+    let extra: Vec<String> = match path.ends_with("/hwservicemanager") && !Path::new(ART_LIBCPP).is_file() {
+        true => ["/mnt/system/system/etc/compatible/com.android.art/lib64"]
+            .into_iter()
+            .filter(|dir| Path::new(dir).is_dir())
+            .map(str::to_string)
+            .collect(),
+        false => Vec::new(),
+    };
     let bundle = bundle.map(|dir| dir.to_string_lossy().into_owned());
-    own.iter().map(|l| l.to_string()).chain(bundle).chain(shared.iter().map(|l| l.to_string())).collect()
+    own.iter().map(|l| l.to_string()).chain(extra).chain(bundle).chain(shared.iter().map(|l| l.to_string())).collect()
 }
 
 /// A program to start, with what init gives it that a recovery has to
@@ -420,5 +439,9 @@ fn started(phone: &Phone, program: &Program, ready: Ready, registers: Vec<String
         groups: program.groups.clone(),
         capabilities: program.capabilities.clone().unwrap_or_default(),
     };
-    Started { service, sockets: program.sockets.clone(), environment: program.environment.clone(), anew: false }
+    let mut environment = program.environment.clone();
+    if program.path.ends_with("/hwservicemanager") && Path::new(ART_LIBCPP).is_file() {
+        environment.push(("LD_PRELOAD".to_string(), ART_LIBCPP.to_string()));
+    }
+    Started { service, sockets: program.sockets.clone(), environment, anew: false }
 }

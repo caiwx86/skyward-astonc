@@ -239,6 +239,33 @@ pub fn find<'a>(binder: &'a crate::driver::Binder, interface: &str, instance: &s
     }
 }
 
+/// Whether `interface` has an `instance` registered. Uses listByInterface
+/// rather than get: get tries to start a missing lazy service with a
+/// detached std::thread, which makes hwservicemanager crash while Skyward
+/// polls for a service that has not registered yet.
+#[cfg(target_os = "android")]
+pub fn listed(binder: &crate::driver::Binder, interface: &str, instance: &str) -> Result<bool> {
+    const DIRECTORY: &str = "android.hidl.manager@1.0::IServiceManager";
+    const LIST_BY_INTERFACE: u32 = 5;
+    let directory = binder.directory()?;
+    let mut call = Message::call(DIRECTORY);
+    call.text(interface);
+    let reply = directory.transact(LIST_BY_INTERFACE, &call).with_context(|| format!("list instances of {interface}"))?;
+    let mut read = Answer::new(reply.bytes());
+    read.status().with_context(|| format!("list instances of {interface}"))?;
+    // The callback argument is a hidl_vec<hidl_string>: an address to its
+    // struct, whose mSize sits at offset 8 (after the 64-bit mBuffer).
+    // listByInterface answers only for this interface, so a non-empty list
+    // is the service we wait for (an instance of one of these is default).
+    let blob = read.pointed().with_context(|| format!("read the instances of {interface}"))?;
+    if blob.len() < 12 {
+        bail!("the instance list of {interface} is {} bytes", blob.len());
+    }
+    let count = u32::from_le_bytes(blob[8..12].try_into().expect("four bytes")) as usize;
+    let _ = instance;
+    Ok(count > 0)
+}
+
 /// The name a hardware service gives for the interface it was reached by,
 /// which is what a call that changes nothing answers.
 #[cfg(target_os = "android")]

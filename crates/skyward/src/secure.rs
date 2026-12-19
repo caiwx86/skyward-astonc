@@ -52,6 +52,11 @@ const EARLY_LOADER: &str = "/system/bin/bootstrap/linker64";
 const RUNTIME_BUNDLE: &str = "com.android.runtime";
 const BUNDLE_LOADER: &str = "bin/linker64";
 
+/// The ART bundle is mounted but its directory is never put on a program's
+/// library search path (that shadows vndk's libbase and breaks libcutils).
+/// Mounting it lets a caller load its libc++.so by absolute path instead.
+const ART_BUNDLE: &str = "com.android.art";
+
 /// Which programs may register which hardware services, and where the
 /// directory for those services looks for that.
 const SERVICE_LABELS: &str = "/mnt/system/system/etc/selinux/plat_hwservice_contexts";
@@ -160,6 +165,11 @@ fn describe_hardware(wanted: &[String]) -> Result<String> {
 /// need no bundle has none to open.
 pub fn libraries() -> Result<Option<PathBuf>> {
     let Some(version) = skyward_sys::prop(VENDOR_INTERFACE) else { return Ok(None) };
+    // Mount the ART bundle for an absolute-path libc++.so lookup; its folder
+    // must not join LD_LIBRARY_PATH, or it shadows the vndk's libbase.
+    if let Err(e) = bundle(ART_BUNDLE) {
+        let _ = skyward_sys::kmsg(&format!("the ART bundle is not open: {e:#}"));
+    }
     Ok(bundle(&format!("com.android.vndk.v{version}"))?.map(|at| at.join(BUNDLE_LIBS)))
 }
 
