@@ -1325,8 +1325,27 @@ pub fn run(cfg: &DeviceConfig, programs: &[Service], font: &Path, mono: &Path, k
     // A uevent may be a charger or a computer attached or taken away: the
     // battery is read at once, and the phone stays awake until it is.
     let uevents = uevent::Listener::open()?;
+    let mut failures = 0u32;
     loop {
-        pages.turn(&sleeper, &uevents)?;
+        match pages.turn(&sleeper, &uevents) {
+            Ok(()) => failures = 0,
+            Err(e) => {
+                // One bad turn - a reading that was not ready, a service
+                // that answered late, a partition that came and went - must
+                // not take the whole screen down. That used to end the
+                // process and let init start it again, which showed the user
+                // a screen that froze and went black after a few seconds.
+                // Keep the last frame and adb up, say what went wrong, and
+                // try again after a short pause. The first few failures and
+                // then one every minute are logged, so a fault that stays
+                // does not flood the kernel log.
+                failures += 1;
+                if failures <= 3 || failures % 300 == 0 {
+                    let _ = skyward_sys::kmsg(&format!("a page turn failed ({failures}): {e:#}"));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+        }
     }
 }
 

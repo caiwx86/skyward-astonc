@@ -23,6 +23,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command as Process, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::thread;
@@ -757,26 +758,51 @@ impl Station {
 /// meanwhile, which takes its time, and nothing else can make it faster.
 /// What fails here is left to the pages, which bring it up again when the
 /// WLAN is turned on.
-pub fn warm(cfg: &Config, modules: Vec<PathBuf>) {
-    let cfg = cfg.clone();
-    // Writing cnss's fs_ready while a USB gadget is active panics this
-    // kernel into a freeze that answers neither the keys nor adb. That
-    // write, and the module loading just before it, therefore finish here
-    // on the calling thread, before the port is configured. Only the wait
-    // for the interface, which takes seconds over the chip's firmware and
-    // touches no such state, is left to a thread. The port is held off
-    // until prepare returns, so insmod cannot overtake it here.
-    if let Err(e) = load_driver(&cfg, &modules) {
-        let _ = skyward_sys::kmsg(&format!("the WLAN driver is not loaded: {e:#}"));
-        return;
+/// The startup warm-up of the WLAN driver, held by a handle so the caller
+/// can put a bound on how long it waits before it brings the USB port up.
+/// The driver work runs on a thread of its own: a vendor .ko whose init
+/// hangs in the kernel must never keep the screen and adb from coming up.
+pub struct Warmup {
+    /// Signalled once the driver is loaded and fs_ready is either written
+    /// or deliberately skipped, whether that succeeded or failed.
+    loaded: Receiver<()>,
+}
+
+impl Warmup {
+    /// Wait at most `timeout` for the driver part of the warm-up. Returns
+    /// whether it finished in time. The caller then brings the port up
+    /// either way; the fs_ready write checks the port's real state before
+    /// it touches anything, so a late write cannot panic the kernel.
+    pub fn wait(&self, timeout: Duration) -> bool {
+        self.loaded.recv_timeout(timeout).is_ok()
     }
-    let warmed = thread::Builder::new().name("wlan warm".into()).spawn(move || {
+}
+
+pub fn warm(cfg: &Config, modules: Vec<PathBuf>) -> Option<Warmup> {
+    let cfg = cfg.clone();
+    let (done, loaded) = mpsc::channel();
+    let spawned = thread::Builder::new().name("wlan warm".into()).spawn(move || {
+        // Loading a vendor module can hang in the kernel for reasons no
+        // user-space code can interrupt. Keeping it on this thread leaves
+        // prepare, the USB port and the screen free to carry on.
+        if let Err(e) = load_driver(&cfg, &modules) {
+            let _ = skyward_sys::kmsg(&format!("the WLAN driver is not loaded: {e:#}"));
+        }
+        // Signal on failure as well: prepare must not wait out a timeout
+        // for a driver that already said it cannot come up.
+        let _ = done.send(());
+        // Waiting for the interface takes seconds over the chip's firmware
+        // and touches no USB state, so it stays on this thread as well.
         if let Err(e) = wait_interface(&cfg) {
             let _ = skyward_sys::kmsg(&format!("the WLAN is not warmed up: {e:#}"));
         }
     });
-    if let Err(e) = warmed {
-        let _ = skyward_sys::kmsg(&format!("the WLAN is not warmed up: {e:#}"));
+    match spawned {
+        Ok(_) => Some(Warmup { loaded }),
+        Err(e) => {
+            let _ = skyward_sys::kmsg(&format!("the WLAN warm thread did not start: {e:#}"));
+            None
+        }
     }
 }
 
@@ -796,6 +822,17 @@ fn load_driver(cfg: &Config, modules: &[PathBuf]) -> Result<()> {
             skyward_sys::kmsg(&format!("loaded {}", path.display()))?;
         }
         for w in &cfg.writes {
+            // Writing cnss's fs_ready while a USB gadget is active panics
+            // this kernel into a freeze that answers neither the keys nor
+            // adb. Read the port's real state rather than trusting the
+            // startup order: on a normal start the port is still "none"
+            // and the write goes through; when the driver is late and the
+            // port is already up, skip the write and give up this WLAN
+            // rather than take the whole recovery down with it.
+            if skyward_sys::prop("sys.usb.state").is_some_and(|s| s != "none") {
+                let _ = skyward_sys::kmsg("cnss fs_ready not written: the USB port is up");
+                break;
+            }
             fs::write(&w.path, &w.value).with_context(|| format!("write {} to {}", w.value, w.path))?;
         }
     }

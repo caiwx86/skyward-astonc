@@ -579,9 +579,16 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
     // vendor's init does at post-fs-data: writing cnss's fs_ready with the
     // USB gadget already active panics this kernel, and the rest of the
     // bring-up (keys, services) must not hold the WLAN back either.
-    if let Some(wlan) = cfg.wlan.as_ref().filter(|w| w.warm_at_startup) {
-        wlan::warm(wlan, module_folders(cfg)?);
-    }
+    // The driver is loaded on its own thread so a vendor .ko that hangs in
+    // the kernel cannot hold the screen and adb back. Keep the handle: just
+    // before the port is configured we give it a bounded chance to finish,
+    // and carry on without it if it has not. Whether the write happens here
+    // at all is decided by the driver against the port's real state.
+    let warmup = cfg
+        .wlan
+        .as_ref()
+        .filter(|w| w.warm_at_startup)
+        .and_then(|wlan| wlan::warm(wlan, module_folders(cfg).ok()?));
     // The programs that use the phone's keys are linked against libraries
     // the recovery's own folder does not hold, so these are in place before
     // any of them starts.
@@ -642,7 +649,21 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
         skyward_sys::kmsg(&format!("for the phone's keys: {}", line.replace("\n  ", ", ")))?;
     }
     keys::start(&steps, &module_folders(cfg)?)?;
-    agree_on_the_notes_key(&registering)
+    let agreed = agree_on_the_notes_key(&registering);
+    // Give the WLAN driver a bounded chance to write fs_ready before the
+    // port is configured. A driver stuck in a kernel insmod must not keep
+    // the recovery from showing its screen or opening adb: time out and
+    // let the port come up. The write itself is guarded by the port's real
+    // state, so a straggler cannot panic the kernel afterwards.
+    if let Some(w) = warmup
+        && !w.wait(WLAN_DRIVER_WAIT)
+    {
+        skyward_sys::kmsg(&format!(
+            "the WLAN driver did not load in {} seconds; bringing up the port without it",
+            WLAN_DRIVER_WAIT.as_secs()
+        ))?;
+    }
+    agreed
 }
 
 /// How long a file handed over may take to be there once the modules are
@@ -651,6 +672,13 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
 /// either of which may come after the load of the module returns.
 #[cfg(target_os = "android")]
 const FILES_MADE: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// How long the port waits for the WLAN driver's fs_ready write before it
+/// comes up anyway. The write itself is guarded by the port's state, so a
+/// driver that is still loading never turns into a frozen screen; it only
+/// costs the WLAN its head start.
+#[cfg(target_os = "android")]
+const WLAN_DRIVER_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
 
 /// Give each file the phone's own init hands over as it boots to the
 /// account it names, with the mode it gives, as its chown and chmod lines
