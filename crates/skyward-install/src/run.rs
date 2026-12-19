@@ -21,6 +21,7 @@ use skyward_sys::worker::{Teller, Worker};
 use skyward_sys::{kmsg, prop};
 use skyward_vab::{Slot, SlotMaps, SnapshotState};
 use std::collections::HashSet;
+use std::ffi::CString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
@@ -28,6 +29,7 @@ use std::os::unix::fs::{symlink, PermissionsExt};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::thread;
@@ -582,6 +584,9 @@ fn update_system<S>(ctx: &mut Context, mount: &Mount<S>, update: &Update) -> Res
     if let Some(refusal) = short_of_charge(ctx.origin)? {
         return Ok(Done::Decided(Outcome::Refused(refusal)));
     }
+    // A finished update (Cancelled in an older Skyward, or MergeCompleted)
+    // is still seen by update_engine as in flight. Put it back to None first.
+    skyward_vab::snapshots::clear_cancelled_update()?;
     let state = skyward_vab::snapshot_state()?;
     if state != SnapshotState::None {
         return Ok(Done::Decided(Outcome::Refused(Refusal::Pending(state))));
@@ -700,6 +705,132 @@ enum Line {
     Log(Log),
 }
 
+/// How many device-mapper minors to have a node for before update_engine runs.
+const DM_NODES: u32 = 64;
+
+/// While update_engine builds its snapshots, hold ueventd and do the part
+/// of its work that update_engine waits for. ueventd deletes the node of
+/// an unmapped dm device and makes the next one only after update_engine
+/// has already tried to open it: it would get ENOENT (the code 7
+/// kInstallDeviceOpenError). Instead, precreate the dm minor nodes and
+/// create `/dev/block/mapper/by-uuid/<uuid>` links ourselves while holding
+/// ueventd. Released (and ueventd resumed) when this guard is dropped.
+struct DmNodes {
+    stop: Arc<AtomicBool>,
+    watcher: Option<thread::JoinHandle<()>>,
+    ueventd: Option<libc::pid_t>,
+}
+
+impl DmNodes {
+    fn start() -> Option<DmNodes> {
+        let pid = ueventd_pid()?;
+        if unsafe { libc::kill(pid, libc::SIGSTOP) } != 0 {
+            return None;
+        }
+        for _ in 0..100 {
+            if fs::read_to_string(format!("/proc/{pid}/stat")).ok().and_then(|stat| {
+                stat.rsplit_once(')').map(|(_, after)| after.trim_start().starts_with('T'))
+            }) == Some(true)
+            {
+                break;
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+        precreate_dm_nodes();
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = stop.clone();
+        let watcher = thread::Builder::new().name("dm nodes".into()).spawn(move || {
+            while !flag.load(Ordering::Relaxed) {
+                keep_dm_nodes();
+                thread::yield_now();
+            }
+        });
+        match watcher {
+            Ok(watcher) => Some(DmNodes { stop, watcher: Some(watcher), ueventd: Some(pid) }),
+            Err(_) => {
+                unsafe { libc::kill(pid, libc::SIGCONT) };
+                None
+            }
+        }
+    }
+}
+
+impl Drop for DmNodes {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(watcher) = self.watcher.take() {
+            let _ = watcher.join();
+        }
+        if let Some(pid) = self.ueventd.take() {
+            unsafe { libc::kill(pid, libc::SIGCONT) };
+        }
+    }
+}
+
+fn ueventd_pid() -> Option<libc::pid_t> {
+    for entry in fs::read_dir("/proc").ok()?.flatten() {
+        let Ok(pid) = entry.file_name().to_string_lossy().parse::<libc::pid_t>() else { continue };
+        if fs::read_to_string(entry.path().join("comm")).ok().is_some_and(|c| c.trim_end() == "ueventd") {
+            return Some(pid);
+        }
+    }
+    None
+}
+
+fn make_dm_node(node: &Path, major: u32, minor: u32) {
+    let Ok(path) = CString::new(node.to_string_lossy().as_bytes()) else { return };
+    let dev = libc::makedev(major, minor);
+    unsafe {
+        let _ = libc::mknod(path.as_ptr(), libc::S_IFBLK | 0o600, dev);
+    }
+}
+
+fn precreate_dm_nodes() {
+    let major = fs::read_dir("/sys/block").ok().and_then(|entries| {
+        entries.flatten().find_map(|entry| {
+            let name = entry.file_name();
+            if !name.to_string_lossy().starts_with("dm-") { return None; }
+            let dev = fs::read_to_string(entry.path().join("dev")).ok()?;
+            dev.trim().split_once(':')?.0.parse::<u32>().ok()
+        })
+    });
+    if let Some(major) = major {
+        for minor in 0..DM_NODES {
+            let node = PathBuf::from(format!("/dev/block/dm-{minor}"));
+            if !node.exists() {
+                make_dm_node(&node, major, minor);
+            }
+        }
+    }
+    let _ = fs::create_dir_all("/dev/block/mapper/by-uuid");
+}
+
+fn keep_dm_nodes() {
+    let Ok(entries) = fs::read_dir("/sys/block") else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !name.starts_with("dm-") { continue; }
+        let node = PathBuf::from("/dev/block").join(name.as_ref());
+        if !node.exists()
+            && let Ok(text) = fs::read_to_string(entry.path().join("dev"))
+            && let Some((major, minor)) = text.trim().split_once(':')
+            && let (Ok(major), Ok(minor)) = (major.parse::<u32>(), minor.parse::<u32>())
+        {
+            make_dm_node(&node, major, minor);
+        }
+        if let Ok(uuid) = fs::read_to_string(entry.path().join("dm/uuid")) {
+            let uuid = uuid.trim();
+            if !uuid.is_empty() {
+                let link = PathBuf::from("/dev/block/mapper/by-uuid").join(uuid);
+                if !link.exists() {
+                    let _ = symlink(&node, &link);
+                }
+            }
+        }
+    }
+}
+
 /// Run update_engine on the package, telling the screen how far it is,
 /// and give its exit code.
 fn apply<S>(ctx: &Context, mount: &Mount<S>, update: &Update) -> Result<i32> {
@@ -724,6 +855,7 @@ fn apply<S>(ctx: &Context, mount: &Mount<S>, update: &Update) -> Result<i32> {
             Ok(())
         });
     }
+    let _dm_nodes = DmNodes::start();
     let mut child = command.spawn().with_context(|| format!("start {}", ota::PROGRAM))?;
     drop(status_write);
     let stderr = child.stderr.take().expect("stderr is piped");

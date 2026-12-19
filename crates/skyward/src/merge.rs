@@ -43,8 +43,9 @@ pub fn run(slot: Slot, start: bool, each: &mut dyn FnMut(&Merge)) -> Result<Merg
 }
 
 /// Give up the update that waits to merge in the slot the phone runs
-/// from: the boot loader is told the merge is cancelled, and the update
-/// is marked so, so the recovery may write over that slot again.
+/// from: the update's state goes back to None (so update_engine can start
+/// another), and the boot loader is told there is no merge. Then the
+/// recovery may write over that slot again.
 pub fn cancel(slot: Slot) -> Result<()> {
     let (binder, hardware) = (Binder::open()?, Binder::hardware()?);
     let control = BootControl::open(&binder, &hardware)?;
@@ -59,8 +60,8 @@ pub fn cancel(slot: Slot) -> Result<()> {
         if state == skyward_vab::UpdateState::Unverified {
             ensure!(snaps.side(slot)? == skyward_vab::snapshots::Side::Target, "the update does not wait in the slot the phone runs from");
         }
-        control.set_merge_status(skyward_vab::MergeStatus::Cancelled)?;
-        snaps.cancel()?;
+        let tell = |status| control.set_merge_status(status);
+        snaps.cancel(&tell)?;
         Ok(())
     })();
     let back = skyward_vab::metadata_writable(false).context("make /metadata read-only again");

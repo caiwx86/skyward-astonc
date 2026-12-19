@@ -484,11 +484,43 @@ pub fn release_partitions(slot: Slot, busy: &[PathBuf]) -> Result<()> {
         if busy.contains(&m.mount_point) {
             mount::umount_detach_over(&m.mount_point)?;
         } else {
-            mount::umount_over(&m.mount_point)?;
-            snapshots::unmap_snapshot(&m.partition)?;
+            match mount::umount_over(&m.mount_point) {
+                Ok(()) => {}
+                Err(e) if is_busy(&e) => {
+                    // Even after cancelling an update and a restart, /mnt/system
+                    // can report EBUSY although no file, fd, cwd or root refers
+                    // to it. MNT_DETACH takes the mount out of the tree at once;
+                    // the snapshot mapping below is still removed as usual.
+                    mount::umount_detach_over(&m.mount_point)?;
+                }
+                Err(e) => return Err(e),
+            }
+            let mut removed = snapshots::unmap_snapshot(&m.partition);
+            for _ in 0..4 {
+                if removed.as_ref().is_err_and(is_busy) {
+                    // The mount just went away; its block device can take a
+                    // moment to lose its last reference.
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    removed = snapshots::unmap_snapshot(&m.partition);
+                } else {
+                    break;
+                }
+            }
+            match removed {
+                Ok(()) => {}
+                Err(e) if is_busy(&e) => {
+                    snapshots::unmap_snapshot_deferred(&m.partition)
+                        .with_context(|| format!("unmapping {} after its mount went away: {e:#}", m.partition))?;
+                }
+                Err(e) => return Err(e),
+            }
         }
     }
     Ok(())
+}
+
+fn is_busy(e: &anyhow::Error) -> bool {
+    e.chain().filter_map(|c| c.downcast_ref::<std::io::Error>()).any(|io| io.raw_os_error() == Some(libc::EBUSY))
 }
 
 /// Undo `mount_partitions`: unmount the slot's partitions where their own

@@ -173,19 +173,58 @@ impl Snapshots {
         state_of(&self.update()?)
     }
 
-    /// Give up an update that is written and waits to merge: mark it
-    /// cancelled, so neither a merge nor the snapshot guard sees it again.
+    /// Give up an update that is written and waits to merge: put its state
+    /// back to None as libsnapshot's RemoveAllUpdateState does, so a new
+    /// update can start again (update_engine treats Cancelled as in flight).
     /// What it wrote stays as it is; a later flash or the next start takes
     /// the snapshots away.
-    pub fn cancel(&self) -> Result<()> {
+    pub fn cancel(&self, tell: &dyn Fn(MergeStatus) -> Result<()>) -> Result<()> {
         ensure!(self.exclusive, "the update's state is written only under an exclusive lock");
-        let mut status = self.update()?;
         ensure!(
-            matches!(state_of(&status)?, UpdateState::Initiated | UpdateState::Unverified),
+            matches!(self.state()?, UpdateState::Initiated | UpdateState::Unverified),
             "only an update being written or waiting to merge can be given up"
         );
-        status.state = UpdateState::Cancelled as i32;
-        write_atomic(&self.dir.join(STATE), &status.encode_to_vec())
+        self.remove_update_files()?;
+        self.set_state(UpdateState::None, FailureCode::Ok, tell)
+    }
+
+    /// States that mean "no update unfinished" yet that libsnapshot's
+    /// BeginUpdate still sees as an update in flight: Cancelled from an
+    /// older Skyward, and MergeCompleted after a merge the system has not
+    /// cleaned up with a further start. Put them back to None.
+    pub fn clear_cancelled(&self) -> Result<()> {
+        ensure!(self.exclusive, "the update's state is written only under an exclusive lock");
+        if !matches!(self.state()?, UpdateState::Cancelled | UpdateState::MergeCompleted) {
+            return Ok(());
+        }
+        self.remove_update_files()?;
+        self.set_state(UpdateState::None, FailureCode::Ok, &|_| Ok(()))
+    }
+
+    /// Remove the snapshot statuses and snapshot-boot indicators an update
+    /// left in `/metadata/ota`. libsnapshot's DeleteSnapshot refuses to
+    /// remove the files in recovery, so a later update finds their device
+    /// table (for a snapshot of the other slot) and fails EnsureNoOverflow.
+    fn remove_update_files(&self) -> Result<()> {
+        if let Ok(entries) = fs::read_dir(self.dir.join(SNAPSHOTS)) {
+            for entry in entries.flatten() {
+                if entry.file_type().is_ok_and(|kind| kind.is_file()) {
+                    match fs::remove_file(entry.path()) {
+                        Ok(()) => {}
+                        Err(e) if e.kind() == ErrorKind::NotFound => {}
+                        Err(e) => return Err(e).with_context(|| format!("remove {}", entry.path().display())),
+                    }
+                }
+            }
+        }
+        for file in [SOURCE, WITHOUT_SLOT_SWITCH] {
+            match fs::remove_file(self.dir.join(file)) {
+                Ok(()) => {}
+                Err(e) if e.kind() == ErrorKind::NotFound => {}
+                Err(e) => return Err(e).with_context(|| format!("remove {file}")),
+            }
+        }
+        Ok(())
     }
 
     /// Write the update's status. The bootloader is told where the update
@@ -453,6 +492,15 @@ fn map_image(name: &str) -> Result<PathBuf> {
     dm::create(name, &targets(image, &devices), false)
 }
 
+/// Put a finished update's leftover state (Cancelled, MergeCompleted) back
+/// to None, where a new update can begin.
+pub fn clear_cancelled_update() -> Result<()> {
+    if let Some(snaps) = Snapshots::lock(true)? {
+        snaps.clear_cancelled()?;
+    }
+    Ok(())
+}
+
 /// Whether device-mapper device `name` is a kernel snapshot.
 pub fn is_snapshot(name: &str) -> Result<bool> {
     Ok(snapshot_target(name)?.is_some())
@@ -463,6 +511,17 @@ pub fn is_snapshot(name: &str) -> Result<bool> {
 pub fn unmap_snapshot(name: &str) -> Result<()> {
     for dev in [name.to_string(), format!("{name}-cow"), format!("{name}-cow-img"), format!("{name}-base"), format!("{name}-src")] {
         remove_if_mapped(&dev)?;
+    }
+    Ok(())
+}
+
+/// [`unmap_snapshot`] where the device cannot be removed yet: ask the
+/// kernel to remove it when its last user closes it.
+pub fn unmap_snapshot_deferred(name: &str) -> Result<()> {
+    for dev in [name.to_string(), format!("{name}-cow"), format!("{name}-cow-img"), format!("{name}-base"), format!("{name}-src")] {
+        if dm::status(&dev)?.is_some() {
+            dm::remove_deferred(&dev)?;
+        }
     }
     Ok(())
 }
