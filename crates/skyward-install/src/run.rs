@@ -416,7 +416,7 @@ fn rescue_answer(name: &str) -> String {
 /// The outcome, given how serving the package went: a package that stopped
 /// being readable explains whatever failed after.
 fn conclude(done: Done, served: Result<Option<Fault>>, origin: Origin) -> Outcome {
-    match (done, served) {
+    let outcome = match (done, served) {
         (Done::Decided(outcome), served) => {
             if let Err(e) = served {
                 let _ = kmsg(&format!("install: after the package was read: {e:#}"));
@@ -440,6 +440,34 @@ fn conclude(done: Done, served: Result<Option<Fault>>, origin: Origin) -> Outcom
         (Done::Engine(code), Ok(None)) => Outcome::Failed(Failure::Engine(code)),
         (Done::Script { code, .. }, Ok(None)) => Outcome::Failed(Failure::Script(code)),
         (Done::Error(e), Ok(None)) => failed(e),
+    };
+    remount_after_install();
+    outcome
+}
+
+/// The installer lets the installed system's partitions go so that it can
+/// write over them. Put them back when the install ends, whatever it came
+/// to: after a failed install the screen is still up, and reads its details,
+/// the installed system and a package's phone check from them. Without them
+/// those checks lose the installed build and let too much through.
+fn remount_after_install() {
+    let slot = match skyward_vab::current_slot() {
+        Ok(Some(slot)) => slot,
+        Ok(None) => return,
+        Err(e) => {
+            let _ = kmsg(&format!("install: the slot whose partitions are to mount again was not read: {e:#}"));
+            return;
+        }
+    };
+    match skyward_vab::mount_partitions(slot) {
+        Ok(mounts) => {
+            for (name, why) in &mounts.failed {
+                let _ = kmsg(&format!("install: {name} was not mounted again: {why}"));
+            }
+        }
+        Err(e) => {
+            let _ = kmsg(&format!("install: the slot's partitions were not mounted again: {e:#}"));
+        }
     }
 }
 
@@ -710,6 +738,20 @@ fn remount_metadata() -> Result<()> {
 /// The phone, and the system on it as its mounted partitions tell, checked
 /// against the names the screen says it answers to.
 fn phone(slot: Slot, against: &PhoneCheck, downgrade: bool) -> Result<Phone> {
+    // A check made after an install may find what the installer let go of;
+    // put all the slot's partitions back before the phone is read. Missing
+    // mounts leave its build unknown, and a check that has no installed
+    // build to compare with lets the package through.
+    match skyward_vab::mount_partitions(slot) {
+        Ok(mounts) => {
+            for (name, why) in &mounts.failed {
+                let _ = kmsg(&format!("install: {name} was not mounted for the phone check: {why}"));
+            }
+        }
+        Err(e) => {
+            let _ = kmsg(&format!("install: the slot's partitions were not mounted for the phone check: {e:#}"));
+        }
+    }
     let props = skyward_info::installed_props(slot)?;
     let installed = match (props.get("ro.build.date.utc"), props.get("ro.build.version.security_patch")) {
         (Some(time), Some(patch)) => Some(Build {
