@@ -576,10 +576,8 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
     if let Err(e) = adopt_installed_version(&props) {
         skyward_sys::kmsg(&format!("the installed system's versions were not adopted: {e:#}"))?;
     }
-    // Before anything slow starts: where the data key is bound to a newer
-    // boot patch than this slot's boot image gives, start the slot that
-    // gives it. Nothing below can make this slot's key usable instead.
-    align_boot_slot_to_data_key();
+    // The slot alignment needs the boot control program the phone's key
+    // steps start below; it runs at the end of bring_up, once that is up.
     // Without logd the phone's own programs still run, and only what they
     // log is lost, so why it did not start goes to the kernel log.
     if let Some(logd) = &cfg.logd
@@ -723,6 +721,12 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
             skyward_sys::kmsg(&format!("what the phone's keys need could not be made out: {e:#}"))?;
         }
     }
+    // The boot control is one of the phone's own programs the key steps
+    // above start. Only now can the slot whose boot image gives the data
+    // key's boot patch be made the one that starts; tried before that, the
+    // service was not registered yet and the slot stayed as it was.
+    #[cfg(target_os = "android")]
+    align_boot_slot_to_data_key();
     let agreed = agree_on_the_notes_key(&registering);
     // Give the WLAN driver a bounded chance to write fs_ready before the
     // port is configured. A driver stuck in a kernel insmod must not keep
@@ -1244,7 +1248,25 @@ fn try_align_boot_slot_to_data_key() -> Result<()> {
         let _ = skyward_sys::kmsg(&format!("this recovery is written into slot {}'s recovery partition", other.letter()));
     }
     let (binder, hardware) = (skyward_binder::driver::Binder::open()?, skyward_binder::driver::Binder::hardware()?);
-    let control = skyward_vab::boot::BootControl::open(&binder, &hardware)?;
+    // The boot control is started with the phone's key programs and may take
+    // a moment to register with the service directory. Give it a few seconds
+    // and try again rather than leaving the slot start unchanged at the
+    // first `the other side is gone`.
+    let mut control = None;
+    let mut last = None;
+    for attempt in 0..20 {
+        match skyward_vab::boot::BootControl::open(&binder, &hardware) {
+            Ok(opened) => {
+                control = Some(opened);
+                break;
+            }
+            Err(e) => last = Some(e),
+        }
+        if attempt != 19 {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+    }
+    let control = control.ok_or_else(|| last.expect("looked up the boot control"))?;
     control.set_active(other).with_context(|| format!("have slot {} start next", other.letter()))?;
     if let Some(parent) = marker.parent() {
         let _ = std::fs::create_dir_all(parent);
