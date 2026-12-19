@@ -168,27 +168,20 @@ impl Worker {
                     }
                     let a = http::agent(servers.clone());
                     *using.lock().expect("the agent is not held by a thread that panicked") = Some(a.clone());
-                    let located = github::locate(&a, &build.url, skyward_info::VERSION)
-                        .inspect_err(|e| {
-                            let _ = skyward_sys::kmsg(&format!("asking GitHub where {} is: {e:#}", build.name));
-                        })
-                        .ok();
+                    let located = short_lived(&a, &build);
                     let mut located_again = false;
                     let mut refused = |a: &ureq::Agent| {
                         if located_again {
                             return Again::Retry;
                         }
                         located_again = true;
-                        match github::locate(a, &build.url, skyward_info::VERSION) {
-                            Ok(fresh) => Again::From(build.sources(Some(fresh))),
-                            Err(e) => {
-                                let _ = skyward_sys::kmsg(&format!("asking GitHub again where {} is: {e:#}", build.name));
-                                Again::Retry
-                            }
+                        match short_lived(a, &build) {
+                            Some(fresh) => Again::From(build.sources(Some(fresh))),
+                            None => Again::Retry,
                         }
                     };
                     let sum = Sum::Sha256(build.sha256.clone());
-                    let package = Package { name: &build.name, sum: &sum, length: Some(build.size), path: &path };
+                    let package = Package { name: &build.name, sum: &sum, length: (build.size > 0).then_some(build.size), path: &path };
                     let end = match fetch(&servers, &probe, build.sources(located), &package, &stopping, &using, &tell, &mut refused) {
                         // Stopping asked for as the last of it came is
                         // stopping still: nothing is written.
@@ -233,6 +226,20 @@ impl Worker {
 /// Why `server` gave no answer: that the network joined wants a login
 /// first, or reaches nothing, where `probe` shows it, rather than how
 /// asking failed through such a network.
+/// Where GitHub's API sends a browser for the zip, when the release was
+/// read from the API. A release read from the site's own pages has no API
+/// asset address, and goes straight to its own link on github.com.
+fn short_lived(a: &ureq::Agent, build: &Build) -> Option<String> {
+    if build.url.is_empty() {
+        return None;
+    }
+    github::locate(a, &build.url, skyward_info::VERSION)
+        .inspect_err(|e| {
+            let _ = skyward_sys::kmsg(&format!("asking GitHub where {} is: {e:#}", build.name));
+        })
+        .ok()
+}
+
 fn unanswered(e: &anyhow::Error, server: &str, probe: &str, servers: &Servers) -> Unanswered {
     let dns = servers.lock().expect("the DNS servers are not held by a thread that panicked").clone();
     let reach = reach::probe(probe, &dns);

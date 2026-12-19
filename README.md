@@ -146,7 +146,10 @@ by root alone.
 
 Skyward checks **this fork's** releases, not upstream's. Connect to
 Wi-Fi, open **Settings → Skyward update**, and install the newest release. An
-unzipped image can also be installed from **Install**.
+unzipped image can also be installed from **Install**. GitHub lets an
+unauthenticated address ask its API only so often an hour; when that is used
+up, the check reads the release's tag and its `SHA256SUMS` from GitHub's own
+pages instead, so it still finds the zip and its SHA-256.
 
 With **Flash Skyward again** on, a system update or a flashable zip that writes
 over the recovery partitions puts Skyward back.

@@ -5,11 +5,30 @@ use anyhow::{bail, ensure, Context, Result};
 use serde::Deserialize;
 
 /// Where GitHub answers which release of Skyward is the newest: this
-/// repository's own, whose releases carry the image for the Ace 3.
+/// repository's own, whose releases carry the image for the Ace 3. Its
+/// API lets an unauthenticated address ask only so often an hour, so
+/// [`ask`] falls back to the site's own pages when it is turned down.
 pub const LATEST: &str = "https://api.github.com/repos/caiwx86/skyward-astonc/releases/latest";
 
 /// The version of GitHub's API the answer is read as.
 const API_VERSION: &str = "2022-11-28";
+
+/// GitHub's own site: asking for the newest release sends a browser to
+/// the tag's page, and the release's own `SHA256SUMS` names its zips and
+/// their digests. None of this spends the API's hourly allowance.
+pub const LATEST_PAGE: &str = "https://github.com/caiwx86/skyward-astonc/releases/latest";
+const DOWNLOADS: &str = "https://github.com/caiwx86/skyward-astonc/releases/download";
+const SUMS: &str = "SHA256SUMS";
+
+/// The two addresses the fallback needs, kept together so a test can
+/// point them at a server of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Pages<'a> {
+    latest: &'a str,
+    downloads: &'a str,
+}
+
+const PAGES: Pages<'static> = Pages { latest: LATEST_PAGE, downloads: DOWNLOADS };
 
 /// The newest release, as the build of Skyward that asked sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,21 +113,111 @@ pub fn newest(answer: &str, codename: &str, running: &str) -> Result<Newest> {
 }
 
 /// Ask GitHub for Skyward's newest release, and its zip for the phone
-/// `codename` names, as the build of version `running`.
+/// `codename` names, as the build of version `running`. The API answers
+/// with everything about the release, but an unauthenticated address may
+/// ask it only sixty times an hour, shared with everyone else behind the
+/// same address; where it is turned down, the site's own pages answer
+/// without any such allowance.
 pub fn ask(agent: &ureq::Agent, codename: &str, running: &str) -> Result<Newest> {
+    ask_at(agent, codename, running, LATEST, &PAGES)
+}
+
+fn ask_at(agent: &ureq::Agent, codename: &str, running: &str, api: &str, pages: &Pages) -> Result<Newest> {
+    match ask_api(agent, codename, running, api) {
+        Ok(newest) => Ok(newest),
+        Err(api) => without_api(agent, codename, running, pages)
+            .with_context(|| format!("{api:#}; GitHub's own pages did not answer either")),
+    }
+}
+
+fn ask_api(agent: &ureq::Agent, codename: &str, running: &str, url: &str) -> Result<Newest> {
     let mut response = agent
-        .get(LATEST)
+        .get(url)
         .header("Accept", "application/vnd.github+json")
         .header("X-GitHub-Api-Version", API_VERSION)
         .header("User-Agent", format!("Skyward/{running}"))
         .call()
-        .with_context(|| format!("ask {LATEST}"))?;
+        .with_context(|| format!("ask {url}"))?;
     let status = response.status();
-    let body = response.body_mut().read_to_string().with_context(|| format!("read the answer of {LATEST}"))?;
+    let body = response.body_mut().read_to_string().with_context(|| format!("read the answer of {url}"))?;
     if !status.is_success() {
         bail!(refusal(status, &body));
     }
     newest(&body, codename, running)
+}
+
+/// The tag GitHub's own site sends a browser asking for the newest
+/// release to. No API is asked, so no hourly allowance is spent.
+fn latest_tag(agent: &ureq::Agent, url: &str) -> Result<String> {
+    let response = agent
+        .get(url)
+        .header("User-Agent", "Skyward")
+        .config()
+        .max_redirects(0)
+        .build()
+        .call()
+        .with_context(|| format!("ask {url}"))?;
+    let status = response.status();
+    ensure!(status.is_redirection(), "GitHub's own site answered {status} where it sends a browser to the newest release");
+    let location = response
+        .headers()
+        .get(ureq::http::header::LOCATION)
+        .with_context(|| format!("GitHub answered {status} and names no release"))?
+        .to_str()
+        .context("GitHub names a release that is not text")?;
+    let tag = location
+        .rsplit_once("/releases/tag/")
+        .map(|(_, tag)| tag.trim_end_matches('/'))
+        .with_context(|| format!("GitHub sends a browser to {location}, not to a release's tag"))?;
+    ensure!(
+        !tag.is_empty() && tag.starts_with('v') && !tag.contains(['/', '?', '#']),
+        "GitHub sends a browser to {location}, which is not a release's tag"
+    );
+    Ok(tag.to_string())
+}
+
+/// The zip for `codename` and its SHA-256, as the release's own
+/// `SHA256SUMS` gives them. The workflow uploads it next to every zip.
+fn sums(agent: &ureq::Agent, pages: &Pages, tag: &str, codename: &str) -> Result<Option<(String, String)>> {
+    let url = format!("{}/{tag}/{SUMS}", pages.downloads);
+    let mut response = agent.get(&url).header("User-Agent", "Skyward").call().with_context(|| format!("ask {url}"))?;
+    let status = response.status();
+    let body = response.body_mut().read_to_string().with_context(|| format!("read the answer of {url}"))?;
+    ensure!(status.is_success(), "{}", refusal(status, &body));
+    let start = format!("skyward-{tag}-{codename}-");
+    for line in body.lines() {
+        let mut parts = line.split_whitespace();
+        let (Some(sum), Some(name)) = (parts.next(), parts.next()) else { continue };
+        if name.starts_with(&start) && name.ends_with(".zip") && !name.contains('/') && sum.len() == 64 && sum.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Ok(Some((name.to_string(), sum.to_lowercase())));
+        }
+    }
+    Ok(None)
+}
+
+/// How many bytes the zip is, as GitHub's own site says on a HEAD; the
+/// page only shows a rounded size, so this is asked of the file itself.
+fn length_of(agent: &ureq::Agent, url: &str) -> Option<u64> {
+    let response = agent.head(url).call().ok()?;
+    crate::download::content_length(response.headers())
+}
+
+/// The newest release as the site's own pages tell of it: the tag, then
+/// the zip and its digest from `SHA256SUMS`. There is no API asset
+/// address to [`locate`], so the release's own link is used to download.
+fn without_api(agent: &ureq::Agent, codename: &str, running: &str, pages: &Pages) -> Result<Newest> {
+    let tag = latest_tag(agent, pages.latest)?;
+    let version = tag.strip_prefix('v').with_context(|| format!("the newest release is tagged {tag}, which is not v and a version"))?;
+    let newest = semver::Version::parse(version).with_context(|| format!("the newest release is tagged {tag}"))?;
+    let this = semver::Version::parse(running).with_context(|| format!("this build's version is {running}"))?;
+    let build = match sums(agent, pages, &tag, codename)? {
+        None => None,
+        Some((name, sha256)) => {
+            let link = format!("{}/{tag}/{name}", pages.downloads);
+            Some(Build { url: String::new(), name, size: length_of(agent, &link).unwrap_or(0), link, sha256 })
+        }
+    };
+    Ok(Newest { version: version.to_string(), newer: newest > this, build })
 }
 
 /// Where the file a build's `url` hands out is now, as GitHub's API sends
@@ -176,6 +285,121 @@ mod tests {
         let link = "https://github.com/kirklin/skyward/releases/download/v0.1.3/skyward-v0.1.3-ishtar-OS3.0.308.0.WMACNXM.zip";
         assert_eq!(build.sources(Some("https://release-assets.githubusercontent.com/a?sig=1".into())), ["https://release-assets.githubusercontent.com/a?sig=1", link]);
         assert_eq!(build.sources(None), [link], "where GitHub's API gave no address");
+    }
+
+    /// A server that answers the API, the "latest" page, the release's
+    /// SHA256SUMS and a HEAD of its zip, in whatever order they come.
+    fn site(api: &str, redirect: &str, sums: &str, size: u64) -> (String, Pages<'static>, std::thread::JoinHandle<Vec<String>>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let latest = format!("HTTP/1.1 302 Found\r\nLocation: {base}{redirect}\r\nContent-Length: 0\r\n\r\n");
+        let api = format!("HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{api}", api.len());
+        let sums = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{sums}", sums.len());
+        let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {size}\r\n\r\n");
+        let pages = Pages {
+            latest: Box::leak(format!("{base}/latest").into_boxed_str()),
+            downloads: Box::leak(format!("{base}/download").into_boxed_str()),
+        };
+        let held = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            for _ in 0..4 {
+                let (mut s, _) = listener.accept().unwrap();
+                let mut request = Vec::new();
+                let mut chunk = [0u8; 512];
+                while !request.ends_with(b"\r\n\r\n") {
+                    let n = s.read(&mut chunk).unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&chunk[..n]);
+                }
+                let text = String::from_utf8_lossy(&request);
+                let first = text.lines().next().unwrap_or_default().to_string();
+                seen.push(first.clone());
+                let answer = if first.starts_with("HEAD ") {
+                    &head
+                } else if first.contains("/latest") {
+                    &latest
+                } else if first.contains("SHA256SUMS") {
+                    &sums
+                } else {
+                    &api
+                };
+                s.write_all(answer.as_bytes()).unwrap();
+            }
+            seen
+        });
+        (format!("{base}/api"), pages, held)
+    }
+
+    const TAG: &str = "v0.6.1";
+    const ZIP: &str = "skyward-v0.6.1-astonc-PJE110_17.0.1.200_CN01.zip";
+    const SUM: &str = "fce037fa5c3e2e07552880dc2fe941bb368a24b028c4196f094b063b88581626";
+
+    #[test]
+    fn the_site_s_own_pages_answer_when_the_api_is_rate_limited() {
+        let agent = crate::http::agent(Default::default());
+        let limited = r#"{"message":"API rate limit exceeded for 66.90.99.214"}"#;
+        let (api, pages, held) = site(limited, "/releases/tag/v0.6.1", &format!("{SUM}  {ZIP}\n"), 83_611_543);
+        let got = ask_at(&agent, "astonc", "0.6.0", &api, &pages).unwrap();
+        assert_eq!(got.version, "0.6.1");
+        assert!(got.newer);
+        assert_eq!(
+            got.build,
+            Some(Build {
+                name: ZIP.into(),
+                url: String::new(),
+                link: format!("{}/{TAG}/{ZIP}", pages.downloads),
+                size: 83_611_543,
+                sha256: SUM.into(),
+            })
+        );
+        let seen = held.join().unwrap();
+        assert_eq!(seen.len(), 4, "API, latest page, SHA256SUMS and a HEAD: {seen:?}");
+        assert!(seen[1].contains("/latest"), "{seen:?}");
+        assert!(seen[2].contains("SHA256SUMS"), "{seen:?}");
+        assert!(seen[3].starts_with("HEAD "), "{seen:?}");
+        assert_eq!(got.build.unwrap().sources(None).len(), 1, "no API address to locate");
+    }
+
+    #[test]
+    fn a_release_with_no_zip_for_this_phone_is_still_answered() {
+        let agent = crate::http::agent(Default::default());
+        let (_api, pages, held) = site("{}", "/releases/tag/v0.6.1", &format!("{SUM}  skyward-v0.6.1-nezha-X.zip\n"), 1);
+        let got = without_api(&agent, "astonc", "0.6.0", &pages).unwrap();
+        assert_eq!(got.version, "0.6.1");
+        assert_eq!(got.build, None, "another phone's zip is not this phone's");
+        drop(held);
+    }
+
+    #[test]
+    fn a_redirect_that_is_not_a_release_tag_is_refused() {
+        let agent = crate::http::agent(Default::default());
+        let (url, held) = server("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".into());
+        assert!(latest_tag(&agent, &url).unwrap_err().to_string().contains("answered 200"), "no redirection");
+        let (url, _) = server("HTTP/1.1 302 Found\r\nLocation: https://github.com/caiwx86/skyward-astonc\r\nContent-Length: 0\r\n\r\n".into());
+        assert!(latest_tag(&agent, &url).unwrap_err().to_string().contains("not to a release's tag"));
+        drop(held);
+    }
+
+    #[test]
+    fn a_sum_that_is_not_a_digest_or_a_name_with_a_path_is_not_trusted() {
+        let agent = crate::http::agent(Default::default());
+        let bad = format!("not-a-sum  {ZIP}\n{SUM}  ../{ZIP}\n{SUM}  skyward-v0.6.1-astonc.zip\n");
+        let (_api, pages, held) = site("{}", "/releases/tag/v0.6.1", &bad, 1);
+        assert_eq!(without_api(&agent, "astonc", "0.6.0", &pages).unwrap().build, None);
+        drop(held);
+    }
+
+    #[test]
+    fn a_limited_api_still_gets_the_tag_when_the_release_has_no_zip() {
+        let agent = crate::http::agent(Default::default());
+        let (api, pages, held) = site(r#"{"message":"API rate limit exceeded"}"#, "/releases/tag/v0.6.1", "", 1);
+        let got = ask_at(&agent, "astonc", "0.6.0", &api, &pages).unwrap();
+        assert_eq!(got.version, "0.6.1");
+        assert!(got.build.is_none());
+        drop(held);
     }
 
     /// A server on this computer that answers one request with `answer`,
