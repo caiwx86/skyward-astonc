@@ -173,6 +173,22 @@ impl Snapshots {
         state_of(&self.update()?)
     }
 
+    /// Give up an update that is written and waits to merge: put its state
+    /// back to None as libsnapshot's RemoveAllUpdateState does, so a new
+    /// update can start again (update_engine treats Cancelled as in flight).
+    /// What it wrote stays as it is. After this, a boot from the update's
+    /// target slot has no snapshots to cover its shrunk super extents, so
+    /// the caller must switch to the update's source slot (or reflash it).
+    pub fn cancel(&self, tell: &dyn Fn(MergeStatus) -> Result<()>) -> Result<()> {
+        ensure!(self.exclusive, "the update's state is written only under an exclusive lock");
+        ensure!(
+            matches!(self.state()?, UpdateState::Initiated | UpdateState::Unverified),
+            "only an update being written or waiting to merge can be given up"
+        );
+        self.remove_update_files()?;
+        self.set_state(UpdateState::None, FailureCode::Ok, tell)
+    }
+
     /// States that mean "no update unfinished" yet that libsnapshot's
     /// BeginUpdate still sees as an update in flight: Cancelled from an
     /// older Skyward, and MergeCompleted after a merge the system has not

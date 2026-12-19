@@ -517,6 +517,8 @@ optimizes = "更新后，系统会在后台进行一系列优化，期间可能�
 merging = "更新合并"
 merging_note = "合并完成前，暂不刷写 super 中的分区。返回后将继续合并。"
 cant_go_back = "合并后无法回到更新前的系统。"
+give_up = "放弃这次更新"
+give_up_note = "放弃后这次更新不会再合并，之后可以重新刷入其他包。"
 
 [relabel]
 rules_unread = "未能读取系统的 SELinux 规则：{why}"

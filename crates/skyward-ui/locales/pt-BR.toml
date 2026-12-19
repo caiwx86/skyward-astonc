@@ -523,6 +523,8 @@ optimizes = "Depois da atualização, o sistema se otimiza em segundo plano, e o
 merging = "Mesclagem"
 merging_note = "As partições em super não são flashadas até o fim da mesclagem. A mesclagem continua depois que você voltar."
 cant_go_back = "Depois da mesclagem, não é possível voltar ao sistema anterior à atualização."
+give_up = "Give up this update"
+give_up_note = "When given up, this update is not merged again and another package can be flashed."
 
 [relabel]
 rules_unread = "Falha ao ler as regras SELinux do sistema: {why}"
