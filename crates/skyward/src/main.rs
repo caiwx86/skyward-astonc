@@ -901,7 +901,7 @@ fn unmount_firmware() -> Result<()> {
 /// made under a build it does not know, and refuses them. The recovery's
 /// property files leave these out so that they can be set here instead.
 #[cfg(target_os = "android")]
-const BUILD_VERSION: [&str; 3] = ["ro.build.version.release", "ro.build.version.security_patch", "ro.vendor.build.security_patch"];
+const BUILD_VERSION: [&str; 4] = ["ro.build.version.release", "ro.build.version.security_patch", "ro.vendor.build.security_patch", "ro.vendor.boot_security_patch"];
 
 /// Where the metadata encryption key is: its plaintext characteristics
 /// say which firmware versions it was made for.
@@ -970,16 +970,14 @@ fn adopt_installed_version(props: &std::collections::HashMap<String, String>) ->
     fn value_of(versions: &[(String, String)], name: &str) -> Option<String> {
         versions.iter().find(|(n, _)| n == name).map(|(_, v)| v.clone())
     }
-    let release = value_of(&versions, "ro.build.version.release").unwrap_or_default();
-    let android16 = release.split('.').next() == Some("16");
     if let Some(boot) = skyward_sys::prop("ro.vendor.boot_security_patch") {
         let _ = skyward_sys::kmsg(&format!("ro.vendor.boot_security_patch is {boot}"));
     }
-    // The keyblob's version-binding adoption is for the ColorOS16 downgrade
-    // path. On ColorOS17 leave the installed values as they were before
-    // ColorOS16 support was added.
-    if android16
-        && let Ok(blob) = std::fs::read(KEYMASTER_KEY_BLOB)
+    // A data key can be bound to firmware newer than the installed system
+    // in any release (a downgrade, or an update whose properties are
+    // damaged). Adopt its plaintext binding only where the installed value
+    // is older, so the same path works for every Android version.
+    if let Ok(blob) = std::fs::read(KEYMASTER_KEY_BLOB)
         && let Some(bound) = skyward_crypto::keymint::bound_versions(&blob)
     {
         let _ = skyward_sys::kmsg(&format!(
@@ -1013,6 +1011,22 @@ fn adopt_installed_version(props: &std::collections::HashMap<String, String>) ->
         {
             if let Some(v) = versions.iter_mut().find(|(n, _)| n == "ro.vendor.build.security_patch") { v.1 = patch_date_text(bound.vendor_patchlevel); }
             let _ = skyward_sys::kmsg(&format!("the data key was made for vendor patch {}, adopted from its version binding", bound.vendor_patchlevel));
+        }
+        // KeyMint reads BOOT_PATCHLEVEL from ro.vendor.boot_security_patch.
+        // When it is unset it falls back to OS_PATCHLEVEL (YYYYMM), which
+        // drops the day: a key bound to 20261101 then saw 202611 and
+        // upgradeKey answered INVALID_ARGUMENT (-38). Give it the key's date.
+        let boot_now = value_of(&versions, "ro.vendor.boot_security_patch")
+            .or_else(|| skyward_sys::prop("ro.vendor.boot_security_patch"))
+            .unwrap_or_default();
+        if bound.boot_patchlevel > patch_date_number(&boot_now).unwrap_or(0) {
+            let text = patch_date_text(bound.boot_patchlevel);
+            if let Some(v) = versions.iter_mut().find(|(n, _)| n == "ro.vendor.boot_security_patch") {
+                v.1 = text;
+            } else {
+                skyward_sys::set_prop("ro.vendor.boot_security_patch", &text)?;
+            }
+            let _ = skyward_sys::kmsg(&format!("the data key was made for boot patch {}, adopted from its version binding", bound.boot_patchlevel));
         }
     }
     for (name, value) in &versions {

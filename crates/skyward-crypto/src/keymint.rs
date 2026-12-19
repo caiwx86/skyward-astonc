@@ -35,6 +35,10 @@ const NONCE_BYTES: usize = 12;
 /// the phone's own firmware and has to be renewed before it will be used.
 const KEY_REQUIRES_UPGRADE: i32 = -62;
 
+/// KeyMint refused a parameter list: a version binding still above this
+/// system, or, on some releases, operation parameters in upgradeKey.
+const INVALID_ARGUMENT: i32 = -38;
+
 const PURPOSE_DECRYPT: i32 = 1;
 const BLOCK_MODE_GCM: i32 = 32;
 const PADDING_NONE: i32 = 1;
@@ -290,6 +294,17 @@ impl<'a> KeyMint<'a> {
                 // all (INVALID_KEY_BLOB).
                 let renewed = self
                     .upgrade(key_blob, |call| Self::upgrade_params(call, app_id))
+                    .or_else(|e| match status::refused_with(&e) {
+                        // Some firmware takes the GCM operation parameters as
+                        // upgradeKey's input instead of only the application id
+                        // (without Tag::PURPOSE). Retry that form when the first
+                        // is refused; a version binding still too high returns
+                        // the same error and is reported below.
+                        Some(INVALID_ARGUMENT) => self
+                            .upgrade(key_blob, |call| Self::gcm_params(call, app_id, nonce))
+                            .context("renew the key with the GCM parameters as a fallback"),
+                        _ => Err(e),
+                    })
                     .context("renew the key for the firmware running now")?;
                 // A key already at the running firmware's versions has
                 // nothing to renew, and the service says so with no blob.
