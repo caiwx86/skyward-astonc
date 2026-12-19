@@ -40,17 +40,24 @@ const BLOCK_MODE_GCM: i32 = 32;
 const PADDING_NONE: i32 = 1;
 
 /// What a key parameter is tagged with. The high bits say which kind of
-/// value follows, which is why the numbers look arbitrary.
-const TAG_PURPOSE: i32 = 536_870_913;
+/// value follows, which is why the numbers look arbitrary. A purpose is
+/// not one: the method carries that itself, and the copies some builds
+/// reject, ColorOS 16's upgradeKey among them, are left out.
 const TAG_BLOCK_MODE: i32 = 536_870_916;
 const TAG_PADDING: i32 = 536_870_918;
 const TAG_MAC_LENGTH: i32 = 805_307_371;
 const TAG_APPLICATION_ID: i32 = -1_879_047_591;
 const TAG_NONCE: i32 = -1_879_047_191;
 
+/// The version-binding authorizations a keyblob keeps in plaintext, by
+/// their KeyMint tag numbers.
+const TAG_OS_VERSION: u32 = 805_307_073;
+const TAG_OS_PATCHLEVEL: u32 = 805_307_074;
+const TAG_VENDOR_PATCHLEVEL: u32 = 805_307_086;
+const TAG_BOOT_PATCHLEVEL: u32 = 805_307_087;
+
 /// Which arm of a parameter's value is used.
 const VALUE_PADDING_MODE: i32 = 3;
-const VALUE_KEY_PURPOSE: i32 = 7;
 const VALUE_INTEGER: i32 = 11;
 const VALUE_BLOB: i32 = 14;
 const VALUE_BLOCK_MODE: i32 = 2;
@@ -110,6 +117,58 @@ fn vouched(p: &mut Parcel, note: &Token) {
     p.blob(&note.mac);
     let size = (p.here() - start) as i32;
     p.fill(start, size);
+}
+
+/// The firmware versions a keyblob is bound to, kept in plaintext in its
+/// authorization list. They are what `upgradeKey` compares with the HAL's
+/// current version values, so reading them tells what the system has to
+/// claim to use or upgrade a key the installed firmware is older than.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BoundVersions {
+    pub os_version: u32,
+    pub os_patchlevel: u32,
+    pub vendor_patchlevel: u32,
+    pub boot_patchlevel: u32,
+}
+
+/// Read the four version-binding authorization values out of an encrypted
+/// KeyMint keyblob. Its key material is encrypted but its characteristics
+/// are not; this reads only those, without asking the service, which after
+/// a downgrade refuses even to describe a key whose versions are newer
+/// than the firmware.
+pub fn bound_versions(blob: &[u8]) -> Option<BoundVersions> {
+    Some(BoundVersions {
+        os_version: bound_version(blob, TAG_OS_VERSION)?,
+        os_patchlevel: bound_version(blob, TAG_OS_PATCHLEVEL)?,
+        vendor_patchlevel: bound_version(blob, TAG_VENDOR_PATCHLEVEL)?,
+        boot_patchlevel: bound_version(blob, TAG_BOOT_PATCHLEVEL)?,
+    })
+}
+
+/// The CBOR unsigned integer that follows `tag` as a map key in `blob`.
+/// The tags of these authorizations are all over 24 bits and so written as
+/// a five-byte `0x1a` followed by their big-endian number.
+fn bound_version(blob: &[u8], tag: u32) -> Option<u32> {
+    let mut needle = [0u8; 5];
+    needle[0] = 0x1a;
+    needle[1..].copy_from_slice(&tag.to_be_bytes());
+    let at = blob.windows(needle.len()).position(|w| w == needle)?;
+    let mut i = at + needle.len();
+    let head = *blob.get(i)?;
+    i += 1;
+    let width = match head {
+        0..=23 => return Some(head as u32),
+        24 => 1,
+        25 => 2,
+        26 => 4,
+        27 => 8,
+        _ => return None,
+    };
+    let mut value = 0u64;
+    for byte in blob.get(i..i + width)? {
+        value = (value << 8) | u64::from(*byte);
+    }
+    u32::try_from(value).ok()
 }
 
 /// What the phone says about its key hardware.
@@ -242,7 +301,11 @@ impl<'a> KeyMint<'a> {
     /// named at all, so naming an empty one leaves it unable to unwrap a
     /// key that was made bound to nothing.
     fn gcm_params(call: &mut Parcel, app_id: &[u8], nonce: &[u8]) {
-        call.i32(if app_id.is_empty() { 5 } else { 6 });
+        // The operation's purpose is the method's own argument, not a key
+        // parameter. keystore2 leaves it out of the operation parameters;
+        // some builds refuse an upgrade carrying a Tag::PURPOSE (ColorOS 16
+        // returns INVALID_ARGUMENT).
+        call.i32(if app_id.is_empty() { 4 } else { 5 });
         parameter(call, TAG_BLOCK_MODE, Value::Enum(VALUE_BLOCK_MODE, BLOCK_MODE_GCM));
         parameter(call, TAG_PADDING, Value::Enum(VALUE_PADDING_MODE, PADDING_NONE));
         parameter(call, TAG_MAC_LENGTH, Value::Integer(128));
@@ -250,7 +313,6 @@ impl<'a> KeyMint<'a> {
             parameter(call, TAG_APPLICATION_ID, Value::Blob(app_id));
         }
         parameter(call, TAG_NONCE, Value::Blob(nonce));
-        parameter(call, TAG_PURPOSE, Value::Enum(VALUE_KEY_PURPOSE, PURPOSE_DECRYPT));
     }
 
     /// Open a decryption with the key service and keep hold of it.
@@ -335,5 +397,34 @@ impl<'a> KeyMint<'a> {
     pub fn usable(&self, key_blob: &[u8], app_id: &[u8]) -> Result<()> {
         let operation = self.begin(key_blob, app_id, &[0; NONCE_BYTES], None)?;
         self.abort(&operation)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cbor_uint(value: u32) -> Vec<u8> {
+        let mut out = vec![0x1a];
+        out.extend_from_slice(&value.to_be_bytes());
+        out
+    }
+
+    #[test]
+    fn bound_versions_reads_the_plaintext_characteristics() {
+        let mut blob = Vec::new();
+        for (tag, value) in [
+            (TAG_OS_VERSION, 170_000),
+            (TAG_OS_PATCHLEVEL, 202_609),
+            (TAG_VENDOR_PATCHLEVEL, 20260901),
+            (TAG_BOOT_PATCHLEVEL, 20260401),
+        ] {
+            blob.extend(cbor_uint(tag));
+            blob.extend(cbor_uint(value));
+        }
+        assert_eq!(
+            bound_versions(&blob),
+            Some(BoundVersions { os_version: 170_000, os_patchlevel: 202_609, vendor_patchlevel: 20260901, boot_patchlevel: 20260401 })
+        );
     }
 }

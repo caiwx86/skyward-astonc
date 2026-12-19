@@ -873,14 +873,88 @@ fn unmount_firmware() -> Result<()> {
 #[cfg(target_os = "android")]
 const BUILD_VERSION: [&str; 3] = ["ro.build.version.release", "ro.build.version.security_patch", "ro.vendor.build.security_patch"];
 
+/// Where the metadata encryption key is: its plaintext characteristics
+/// say which firmware versions it was made for.
+#[cfg(target_os = "android")]
+const KEYMASTER_KEY_BLOB: &str = "/metadata/vold/metadata_encryption/key/keymaster_key_blob";
+
+/// `ro.build.version.release` as KeyMint counts an OS version.
+#[cfg(target_os = "android")]
+fn os_version_number(release: &str) -> Option<u32> {
+    let mut parts = release.split('.');
+    let major: u32 = parts.next()?.parse().ok()?;
+    let minor: u32 = match parts.next() {
+        Some(s) => s.parse().ok()?,
+        None => 0,
+    };
+    let sub: u32 = match parts.next() {
+        Some(s) => s.parse().ok()?,
+        None => 0,
+    };
+    Some(major * 10000 + minor * 100 + sub)
+}
+
+/// A YYYY-MM-DD patch date as the number KeyMint makes of it.
+#[cfg(target_os = "android")]
+fn patch_date_number(patched: &str) -> Option<u32> {
+    let p: skyward_info::PatchLevel = patched.parse().ok()?;
+    Some(u32::from(p.year) * 10000 + u32::from(p.month) * 100 + u32::from(p.day))
+}
+
+/// That number as a YYYY-MM-DD date again.
+#[cfg(target_os = "android")]
+fn patch_date_text(patched: u32) -> String {
+    format!("{:04}-{:02}-{:02}", patched / 10000, patched / 100 % 100, patched % 100)
+}
+
 /// Set each of [`BUILD_VERSION`] to the installed system's value. An earlier
 /// run of the recovery service may have set it already, and init sets such
 /// a property only once.
+///
+/// A data key made by newer firmware stays bound to that newer version
+/// after a downgrade; KeyMint then refuses its upgrade with
+/// INVALID_ARGUMENT because a version is higher than the system's. The
+/// keyblob's characteristics are plaintext, so its versions can be read
+/// here and used as the system's: that lets the key be used without
+/// changing the keyblob on disk.
 #[cfg(target_os = "android")]
 fn adopt_installed_version(props: &std::collections::HashMap<String, String>) -> Result<()> {
-    for name in BUILD_VERSION {
-        let value = props.get(name).with_context(|| format!("the installed system says no {name}"))?;
-        if skyward_sys::prop(name).as_ref() != Some(value) {
+    let get = |name: &str| props.get(name).cloned().with_context(|| format!("the installed system says no {name}"));
+    let mut versions = [get(BUILD_VERSION[0])?, get(BUILD_VERSION[1])?, get(BUILD_VERSION[2])?];
+    if let Some(boot) = skyward_sys::prop("ro.vendor.boot_security_patch") {
+        let _ = skyward_sys::kmsg(&format!("ro.vendor.boot_security_patch is {boot}"));
+    }
+    if let Ok(blob) = std::fs::read(KEYMASTER_KEY_BLOB)
+        && let Some(bound) = skyward_crypto::keymint::bound_versions(&blob)
+    {
+        let _ = skyward_sys::kmsg(&format!(
+            "the data key is bound to OS {}.{} OS patch {} vendor patch {} boot patch {}",
+            bound.os_version / 10000,
+            bound.os_version % 10000 / 100,
+            bound.os_patchlevel,
+            bound.vendor_patchlevel,
+            bound.boot_patchlevel
+        ));
+        if bound.os_version > os_version_number(&versions[0]).unwrap_or(0) {
+            let (major, minor, sub) = (bound.os_version / 10000, bound.os_version / 100 % 100, bound.os_version % 100);
+            versions[0] = if sub != 0 { format!("{major}.{minor}.{sub}") } else if minor != 0 { format!("{major}.{minor}") } else { major.to_string() };
+            let _ = skyward_sys::kmsg(&format!("the data key was made for OS {}, adopted for its version binding", bound.os_version));
+        }
+        // KeyMint counts OS_PATCHLEVEL by the month (YYYYMM) and
+        // BOOT_PATCHLEVEL by the day (YYYYMMDD); the recovery feeds the
+        // latter from ro.build.version.security_patch.
+        let wanted = (bound.os_patchlevel.saturating_mul(100).saturating_add(1)).max(bound.boot_patchlevel);
+        if wanted > patch_date_number(&versions[1]).unwrap_or(0) {
+            versions[1] = patch_date_text(wanted);
+            let _ = skyward_sys::kmsg(&format!("the data key was made for patch level {wanted}, adopted from its version binding"));
+        }
+        if bound.vendor_patchlevel > patch_date_number(&versions[2]).unwrap_or(0) {
+            versions[2] = patch_date_text(bound.vendor_patchlevel);
+            let _ = skyward_sys::kmsg(&format!("the data key was made for vendor patch {}, adopted from its version binding", bound.vendor_patchlevel));
+        }
+    }
+    for (name, value) in BUILD_VERSION.iter().copied().zip(versions.iter()) {
+        if skyward_sys::prop(name).as_deref() != Some(value.as_str()) {
             skyward_sys::set_prop(name, value)?;
         }
         skyward_sys::kmsg(&format!("{name} is the installed system's {value}"))?;

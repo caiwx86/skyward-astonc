@@ -59,6 +59,7 @@
 
 - **一加 Ace 3 支持**（`astonc`，PJE110），设备配置和硬件适配见下表。
 - **多系统工具箱虚拟 SD 卡支持**：挂载工具箱在手机自身分区划出的共享分区 `rannki`（recovery 内挂载到 `/rannkiSD`）；可从卡上选安装包/模块、把备份存到卡上，MTP 下作为第二个存储暴露。无此分区时不出现入口。
+- **降级后仍能解密 data**：若 data 的 metadata 加密密钥由更高版本的系统生成（版本绑定高于当前系统），Skyward 会从 keyblob 明文 characteristics 读取其 OS/补丁版本，让 KeyMint 接受升级，避免 `upgradeKey` 的 `INVALID_ARGUMENT`。
 - **安装系统后自动 KernelSU**：安装页的「安装系统后自动打 KernelSU 补丁」开关打开后，系统更新安装成功会自动刷入内置的 SukiSU-Nova + SUSFS AnyKernel3 内核（5.15.197），为即将启动的新槽位打补丁。
 - **root 模块管理**：解密 data 后，启用、停用、标记移除 Magisk、KernelSU 和 APatch 的模块，从 zip 安装模块，或在模块导致系统开不了机时全部停用。模块脚本能找到它调用的程序。
 - **下拉控制中心**：在任意页面从状态栏下拉，快速开关 Wi-Fi（已连接时显示网络名）、文件传输（MTP）和深色模式，并调节屏幕亮度与振动强度；松手时按拖动距离和速度决定展开还是收回。
