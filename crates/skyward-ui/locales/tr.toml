@@ -883,6 +883,11 @@ to_slot = "Yeni sistem {slot} slotuna yüklenir ve yeniden başlatmadan sonra bu
 starts_after_reboot = "Yeni sistem yeniden başlatmadan sonra açılır."
 
 [flash]
+confirm_title = "Flash konumunu onayla"
+confirm_detail = "Aşağıdaki hedef bölümleri kontrol edin. Onaylamadan önce hiçbir şey yazılmaz."
+confirm_targets = "Yazılacak yer: {targets}"
+confirm_back = "Konumu değiştirmek için geri dön"
+confirm_writes = "Flash bu bölümlerin üzerine yazar. Henüz hiçbir şey yazılmadı."
 partition = "Bölüm"
 current_slot = "Geçerli slot {slot}"
 other_slot = "Diğer slot {slot}"

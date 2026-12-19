@@ -883,6 +883,11 @@ to_slot = "Das neue System wird in Slot {slot} installiert, der nach einem Neust
 starts_after_reboot = "Das neue System startet nach einem Neustart."
 
 [flash]
+confirm_title = "Flash-Ziel bestätigen"
+confirm_detail = "Prüfe die Zielpartitionen unten. Geschrieben wird erst nach Bestätigung."
+confirm_targets = "Wird geschrieben in: {targets}"
+confirm_back = "Zurück zur Ortswahl"
+confirm_writes = "Das Flashen überschreibt diese Partitionen. Es wurde noch nichts geschrieben."
 partition = "Partition"
 current_slot = "Aktueller Slot {slot}"
 other_slot = "Anderer Slot {slot}"

@@ -889,6 +889,11 @@ to_slot = "Il nuovo sistema viene installato nello slot {slot}, che si avvia dop
 starts_after_reboot = "Il nuovo sistema si avvia dopo il riavvio."
 
 [flash]
+confirm_title = "Conferma posizione di flash"
+confirm_detail = "Controlla le partizioni di destinazione. Nulla verrà scritto prima della conferma."
+confirm_targets = "Verrà scritto in: {targets}"
+confirm_back = "Torna a cambiare posizione"
+confirm_writes = "Il flash sovrascriverà queste partizioni. Non è ancora stato scritto nulla."
 partition = "Partizione"
 current_slot = "Slot attuale {slot}"
 other_slot = "Altro slot {slot}"

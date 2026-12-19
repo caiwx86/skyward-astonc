@@ -348,6 +348,9 @@ pub enum Action {
     FlashPartition(usize),
     /// Send the image to these slots.
     FlashSlots(Pick),
+    /// Go back from the flash-target confirmation to choose the partition
+    /// or slots again; nothing has been written yet.
+    FlashBack,
     /// Leave the recovery for this target at once.
     RebootTo(Target),
     /// Stop fastboot and bring the recovery's own pages up, without

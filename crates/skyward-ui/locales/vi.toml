@@ -883,6 +883,11 @@ to_slot = "Hệ thống mới được cài vào khe {slot}, khe này sẽ chạ
 starts_after_reboot = "Hệ thống mới sẽ chạy sau khi khởi động lại."
 
 [flash]
+confirm_title = "Xác nhận vị trí ghi"
+confirm_detail = "Kiểm tra các phân vùng đích bên dưới. Chưa ghi gì cho đến khi bạn xác nhận."
+confirm_targets = "Sẽ ghi vào: {targets}"
+confirm_back = "Quay lại để đổi vị trí"
+confirm_writes = "Ghi sẽ ghi đè các phân vùng này. Chưa ghi gì cả."
 partition = "Phân vùng"
 current_slot = "Khe hiện tại {slot}"
 other_slot = "Khe còn lại {slot}"

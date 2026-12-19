@@ -81,6 +81,9 @@ pub enum Install {
     Checking { size: u64, stage: Option<Stage> },
     /// An image waits to be told where it goes.
     Choosing(Choice),
+    /// The chosen partition and slots are shown for the user to check;
+    /// nothing is written until the confirmation is swiped again.
+    FlashConfirming(Choice),
     /// An update waits for the user to agree: the version it brings, and
     /// whether all user data is erased after it.
     Confirming { version: Option<String>, wipe: bool },
@@ -153,6 +156,20 @@ impl Choice {
     /// Whether the image fits in any of the partitions.
     pub fn fits(&self) -> bool {
         self.partitions.iter().any(|p| p.fits)
+    }
+
+    /// The devices the chosen image will actually be written to, for the
+    /// confirmation page to show: `boot_a`, `boot_b`, `vendor_a` or
+    /// `super`. Empty until a partition is chosen.
+    pub fn target_names(&self, current: Option<Slot>) -> Vec<String> {
+        let Some(target) = self.chosen() else { return Vec::new() };
+        let Some(current) = current else { return vec![target.name.clone()] };
+        let slots = self.pick.slots(target.place, current);
+        if slots.is_empty() {
+            vec![target.name.clone()]
+        } else {
+            slots.into_iter().map(|slot| format!("{}{}", target.name, slot.suffix())).collect()
+        }
     }
 }
 
@@ -408,6 +425,28 @@ mod tests {
     }
 
     #[test]
+    fn a_flash_shows_the_exact_target_partitions_for_confirmation() {
+        let (f, i) = (fonts(), info());
+        let mut app = sideloading(&f, &i);
+        app.install(Event::Checking { size: 201_326_592 }, 0);
+        let kind = ImageKind::Boot { kernel: true, ramdisk: skyward_install::Ramdisk::Recovery };
+        app.install(Event::Image { kind, size: 201_326_592, partitions: slotted(&["recovery", "boot"]) }, 0);
+        tap_at(&mut app, &f, &i, Action::FlashPartition(1), 1000);
+        tap_at(&mut app, &f, &i, Action::FlashSlots(Pick::Both), 1000);
+        assert_eq!(choice(&app).target_names(Some(Slot::B)), ["boot_a", "boot_b"], "the devices the write will really reach");
+        let first = swipe_flash_track(&mut app, &f, &i);
+        assert!(first.is_empty(), "the first confirmation only shows the place, writing nothing yet");
+        assert!(matches!(app.state.install, Install::FlashConfirming(_)));
+        let frame = app.frame(&f, &i);
+        let hits = &frame.hits;
+        assert!(hits.iter().any(|h| h.action == Action::FlashBack), "the place can be changed back");
+        assert!(hits.iter().any(|h| h.action == Action::Confirm(Confirm::Flash)), "a second confirmation writes");
+        assert!(app.act(Action::FlashBack, 1000).is_empty());
+        assert!(matches!(app.state.install, Install::Choosing(_)), "going back writes nothing and keeps the installer");
+        assert_eq!(swipe_to_flash(&mut app, &f, &i), vec![Effect::Flash { partition: "boot".into(), place: FlashPlace::Slotted, pick: Pick::Both }]);
+    }
+
+    #[test]
     fn an_update_shows_its_steps_and_cannot_be_left() {
         let (f, i) = (fonts(), info());
         let mut app = sideloading(&f, &i);
@@ -445,12 +484,22 @@ mod tests {
 
     /// Swipe the flash page's track to its end, at a time past the wake
     /// guard, and give what the page asks for.
-    fn swipe_to_flash(app: &mut App, f: &Fonts, i: &DeviceInfo) -> Vec<Effect> {
+    /// Swipe the flash confirm track once.
+    fn swipe_flash_track(app: &mut App, f: &Fonts, i: &DeviceInfo) -> Vec<Effect> {
         let track = app.frame(f, i).hits.iter().find(|h| h.action == Action::Confirm(Confirm::Flash)).unwrap().rect;
         let y = track.centre().1 - app.top().1;
         app.touch(Touch::Down(0, track.x + track.h / 2.0, y), f, 1000);
         app.touch(Touch::Move(0, track.x + track.w, y), f, 1000);
         app.touch(Touch::Up(0), f, 1000)
+    }
+
+    /// Swipe the chooser's confirmation, which only asks to check the exact
+    /// target partitions, then swipe again on that page to write.
+    fn swipe_to_flash(app: &mut App, f: &Fonts, i: &DeviceInfo) -> Vec<Effect> {
+        let first = swipe_flash_track(app, f, i);
+        assert!(first.is_empty(), "the first confirmation writes nothing yet");
+        assert!(matches!(app.state.install, Install::FlashConfirming(_)), "the exact target locations wait for a second confirmation");
+        swipe_flash_track(app, f, i)
     }
 
     #[test]
@@ -486,7 +535,7 @@ mod tests {
     /// The image waiting for its partition.
     fn choice(app: &App) -> &Choice {
         match &app.state.install {
-            Install::Choosing(choice) => choice,
+            Install::Choosing(choice) | Install::FlashConfirming(choice) => choice,
             other => panic!("no image waits for its partition: {other:?}"),
         }
     }

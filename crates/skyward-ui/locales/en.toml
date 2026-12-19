@@ -1001,6 +1001,11 @@ starts_after_reboot = "The new system starts after a reboot."
 
 # Flashing an image to a partition.
 [flash]
+confirm_title = "Confirm flash location"
+confirm_detail = "Check the partition targets below. Nothing is written until you confirm."
+confirm_targets = "Will write to: {targets}"
+confirm_back = "Back to change location"
+confirm_writes = "Flashing overwrites these partitions. Nothing has been written yet."
 partition = "Partition"
 current_slot = "Current slot {slot}"
 other_slot = "Other slot {slot}"

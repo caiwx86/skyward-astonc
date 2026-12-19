@@ -889,6 +889,11 @@ to_slot = "Le nouveau système s’installe dans le slot {slot}, qui démarre ap
 starts_after_reboot = "Le nouveau système démarre après un redémarrage."
 
 [flash]
+confirm_title = "Confirmer l’emplacement du flash"
+confirm_detail = "Vérifiez les partitions cibles ci-dessous. Rien ne sera écrit avant confirmation."
+confirm_targets = "Écriture dans : {targets}"
+confirm_back = "Retour pour changer l’emplacement"
+confirm_writes = "Le flash écrasera ces partitions. Rien n’a encore été écrit."
 partition = "Partition"
 current_slot = "Slot actuel {slot}"
 other_slot = "Autre slot {slot}"

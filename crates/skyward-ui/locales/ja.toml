@@ -877,6 +877,11 @@ to_slot = "新しいシステムはスロット {slot} にインストールさ�
 starts_after_reboot = "再起動後に新しいシステムが起動します。"
 
 [flash]
+confirm_title = "書き込み先を確認"
+confirm_detail = "以下の対象パーティションを確認してください。確認するまで書き込みは始まりません。"
+confirm_targets = "書き込み先：{targets}"
+confirm_back = "戻って変更する"
+confirm_writes = "フラッシュするとこれらのパーティションが上書きされます。まだ何も書き込まれていません。"
 partition = "パーティション"
 current_slot = "現在のスロット {slot}"
 other_slot = "もう一方のスロット {slot}"

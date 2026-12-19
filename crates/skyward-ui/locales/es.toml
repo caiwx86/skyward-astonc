@@ -889,6 +889,11 @@ to_slot = "El nuevo sistema se instala en la ranura {slot}, que arranca tras rei
 starts_after_reboot = "El nuevo sistema arranca tras reiniciar."
 
 [flash]
+confirm_title = "Confirmar ubicación de flasheo"
+confirm_detail = "Comprueba las particiones de destino. No se escribirá nada hasta confirmar."
+confirm_targets = "Se escribirá en: {targets}"
+confirm_back = "Volver a cambiar la ubicación"
+confirm_writes = "El flasheo sobrescribe estas particiones. Aún no se ha escrito nada."
 partition = "Partición"
 current_slot = "Ranura actual {slot}"
 other_slot = "Otra ranura {slot}"

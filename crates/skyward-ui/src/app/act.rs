@@ -263,6 +263,14 @@ impl App {
                     self.refresh();
                 }
             }
+            Action::FlashBack => {
+                if let Install::FlashConfirming(choice) = &self.state.install {
+                    let choice = choice.clone();
+                    self.state.install = Install::Choosing(choice);
+                    self.state.confirm = 0.0;
+                    self.refresh();
+                }
+            }
             Action::SystemSize(k) => {
                 if let Install::SystemChoosing(choice) = &mut self.state.install {
                     choice.size = k;
@@ -1114,15 +1122,25 @@ impl App {
                     (action, _) => fx.push(Effect::Filesystem { name: row.name.clone(), action: action.clone() }),
                 }
             }
-            Confirm::Flash => {
-                if let Install::Choosing(choice) = &self.state.install
-                    && let Some(FlashTarget { name, place, .. }) = choice.chosen().cloned()
-                {
-                    fx.push(Effect::Flash { partition: name.clone(), place, pick: choice.pick });
-                    self.state.install = Install::Flashing { partition: name, stage: None };
+            Confirm::Flash => match &self.state.install {
+                Install::Choosing(choice) if choice.chosen().is_some() => {
+                    // Only ask to confirm the place here: the next page lists
+                    // the exact partitions and a second swipe writes them.
+                    let choice = choice.clone();
+                    self.state.install = Install::FlashConfirming(choice);
+                    self.state.confirm = 0.0;
                     self.refresh();
                 }
-            }
+                Install::FlashConfirming(choice) => {
+                    if let Some(FlashTarget { name, place, .. }) = choice.chosen().cloned() {
+                        let pick = choice.pick;
+                        fx.push(Effect::Flash { partition: name.clone(), place, pick });
+                        self.state.install = Install::Flashing { partition: name, stage: None };
+                        self.refresh();
+                    }
+                }
+                _ => {}
+            },
             Confirm::SwitchSystem => {
                 if let (Some(Ok(systems)), Some(pick)) = (&self.state.systems, self.state.system_pick)
                     && pick != starting(systems)

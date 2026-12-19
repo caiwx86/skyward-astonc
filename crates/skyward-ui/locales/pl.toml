@@ -895,6 +895,11 @@ to_slot = "Nowy system instaluje się w slocie {slot}, który uruchamia się po 
 starts_after_reboot = "Nowy system uruchamia się po restarcie."
 
 [flash]
+confirm_title = "Potwierdź lokalizację flashowania"
+confirm_detail = "Sprawdź partycje docelowe poniżej. Nic nie zostanie zapisane do potwierdzenia."
+confirm_targets = "Zapis do: {targets}"
+confirm_back = "Wróć i zmień lokalizację"
+confirm_writes = "Flashowanie nadpisze te partycje. Jeszcze nic nie zapisano."
 partition = "Partycja"
 current_slot = "Bieżący slot {slot}"
 other_slot = "Drugi slot {slot}"

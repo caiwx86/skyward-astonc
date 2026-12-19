@@ -1392,6 +1392,28 @@ fn installing_on(cx: &Ctx, mut c: Canvas) -> (Canvas, Vec<Hit>, Option<Rows>, f3
                 }
             }
         }
+        Install::FlashConfirming(choice) => {
+            // The user checks the exact partition devices before anything is
+            // written; a second swipe confirms, and Back returns to the
+            // partition/slot chooser without ending the install.
+            let targets = choice.target_names(i.slot).join(" / ");
+            let detail = texts::flash::confirm_targets(l, &targets);
+            let y = widgets::list(
+                &mut c,
+                t,
+                f,
+                top,
+                &[standing(l.pick(texts::flash::CONFIRM_TITLE), ORANGE, Icon::Install, &detail)],
+            )
+            .bottom;
+            let y = widgets::footnote(&mut c, t, f, y, l.pick(texts::flash::CONFIRM_DETAIL));
+            let back = widgets::list(&mut c, t, f, y, &[Row::new(l.pick(texts::flash::CONFIRM_BACK))]);
+            out.extend(hits(&back.rows, &[Action::FlashBack]));
+            let (label, danger) = confirm_label(Confirm::Flash, cx.state);
+            let track = widgets::confirm(&mut c, t, f, back.bottom + t.m.dp(28.0), label, danger, s.confirm);
+            out.push(Hit { rect: track, action: Action::Confirm(Confirm::Flash) });
+            widgets::footnote(&mut c, t, f, track.y + track.h, l.pick(texts::flash::CONFIRM_WRITES))
+        }
         Install::Confirming { version, wipe } => {
             use texts::installing::confirm;
             let (title, color, icon, detail, which) = if *wipe {

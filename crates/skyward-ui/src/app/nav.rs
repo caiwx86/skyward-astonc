@@ -352,6 +352,7 @@ impl App {
                 | Install::Locked(_)
                 | Install::Waiting
                 | Install::Choosing(_)
+                | Install::FlashConfirming(_)
                 | Install::SystemChoosing(_)
                 | Install::Confirming { .. }
                 | Install::ConfirmingScript => {

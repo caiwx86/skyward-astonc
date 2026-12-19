@@ -877,6 +877,11 @@ to_slot = "Sistem baru diinstal ke slot {slot}, yang booting setelah mulai ulang
 starts_after_reboot = "Sistem baru booting setelah mulai ulang."
 
 [flash]
+confirm_title = "Konfirmasi lokasi flash"
+confirm_detail = "Periksa partisi target di bawah. Tidak ada yang ditulis sebelum Anda mengonfirmasi."
+confirm_targets = "Akan ditulis ke: {targets}"
+confirm_back = "Kembali untuk mengubah lokasi"
+confirm_writes = "Flashing akan menimpa partisi ini. Belum ada yang ditulis."
 partition = "Partisi"
 current_slot = "Slot saat ini {slot}"
 other_slot = "Slot lainnya {slot}"

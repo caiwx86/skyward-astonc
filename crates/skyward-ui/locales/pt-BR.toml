@@ -889,6 +889,11 @@ to_slot = "O novo sistema é instalado no slot {slot}, que inicia após reinicia
 starts_after_reboot = "O novo sistema inicia após reiniciar."
 
 [flash]
+confirm_title = "Confirmar local do flash"
+confirm_detail = "Confira as partições de destino. Nada será gravado antes da confirmação."
+confirm_targets = "Será gravado em: {targets}"
+confirm_back = "Voltar para alterar o local"
+confirm_writes = "O flash substituirá estas partições. Nada foi gravado ainda."
 partition = "Partição"
 current_slot = "Slot atual {slot}"
 other_slot = "Outro slot {slot}"

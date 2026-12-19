@@ -877,6 +877,11 @@ to_slot = "新系統將安裝到槽位 {slot}，重新啟動後將從該槽位�
 starts_after_reboot = "重新啟動後將從新系統啟動。"
 
 [flash]
+confirm_title = "確認刷寫位置"
+confirm_detail = "請確認要寫入的位置。確認後才會開始寫入。"
+confirm_targets = "將寫入：{targets}"
+confirm_back = "返回修改位置"
+confirm_writes = "刷寫會覆蓋這些分區中的原有內容。現在還沒有寫入任何內容。"
 partition = "分割區"
 current_slot = "目前槽位 {slot}"
 other_slot = "另一個槽位 {slot}"
