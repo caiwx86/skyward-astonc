@@ -947,9 +947,29 @@ fn patch_date_text(patched: u32) -> String {
 /// changing the keyblob on disk.
 #[cfg(target_os = "android")]
 fn adopt_installed_version(props: &std::collections::HashMap<String, String>) -> Result<()> {
-    let get = |name: &str| props.get(name).cloned().with_context(|| format!("the installed system says no {name}"));
-    let mut versions = [get(BUILD_VERSION[0])?, get(BUILD_VERSION[1])?, get(BUILD_VERSION[2])?];
-    let android16 = versions[0].split('.').next() == Some("16");
+    // A damaged properties file can leave one of these unset. KeyMint still
+    // has to come up with whatever the installed system did say, so keep the
+    // values that are there and leave the rest at what init already has;
+    // setting a version from nothing would only bind the key to the wrong
+    // firmware. The missing one goes to the kernel log.
+    let mut versions: Vec<(String, String)> = BUILD_VERSION
+        .iter()
+        .filter_map(|name| match props.get(*name) {
+            Some(value) => Some((name.to_string(), value.clone())),
+            None => {
+                let _ = skyward_sys::kmsg(&format!("the installed system says no {name}; leaving it as it is"));
+                None
+            }
+        })
+        .collect();
+    if versions.is_empty() {
+        return Ok(());
+    }
+    fn value_of(versions: &[(String, String)], name: &str) -> Option<String> {
+        versions.iter().find(|(n, _)| n == name).map(|(_, v)| v.clone())
+    }
+    let release = value_of(&versions, "ro.build.version.release").unwrap_or_default();
+    let android16 = release.split('.').next() == Some("16");
     if let Some(boot) = skyward_sys::prop("ro.vendor.boot_security_patch") {
         let _ = skyward_sys::kmsg(&format!("ro.vendor.boot_security_patch is {boot}"));
     }
@@ -968,31 +988,37 @@ fn adopt_installed_version(props: &std::collections::HashMap<String, String>) ->
             bound.vendor_patchlevel,
             bound.boot_patchlevel
         ));
-        if bound.os_version > os_version_number(&versions[0]).unwrap_or(0) {
-            let (major, minor, sub) = (bound.os_version / 10000, bound.os_version / 100 % 100, bound.os_version % 100);
-            versions[0] = if sub != 0 { format!("{major}.{minor}.{sub}") } else if minor != 0 { format!("{major}.{minor}") } else { major.to_string() };
+        if let Some(current) = value_of(&versions, "ro.build.version.release")
+            && bound.os_version > os_version_number(&current).unwrap_or(0)
+        {
+            let (major, minor, sub) = (bound.os_version / 10000, bound.os_version % 10000 / 100, bound.os_version % 100);
+            let adopted = if sub != 0 { format!("{major}.{minor}.{sub}") } else if minor != 0 { format!("{major}.{minor}") } else { major.to_string() };
+            if let Some(v) = versions.iter_mut().find(|(n, _)| n == "ro.build.version.release") { v.1 = adopted; }
             let _ = skyward_sys::kmsg(&format!("the data key was made for OS {}, adopted for its version binding", bound.os_version));
         }
         // KeyMint counts OS_PATCHLEVEL by the month (YYYYMM) and
         // BOOT_PATCHLEVEL by the day (YYYYMMDD); the recovery feeds the
         // latter from ro.build.version.security_patch.
         let wanted = (bound.os_patchlevel.saturating_mul(100).saturating_add(1)).max(bound.boot_patchlevel);
-        if wanted > patch_date_number(&versions[1]).unwrap_or(0) {
-            versions[1] = patch_date_text(wanted);
+        if let Some(current) = value_of(&versions, "ro.build.version.security_patch")
+            && wanted > patch_date_number(&current).unwrap_or(0)
+        {
+            if let Some(v) = versions.iter_mut().find(|(n, _)| n == "ro.build.version.security_patch") { v.1 = patch_date_text(wanted); }
             let _ = skyward_sys::kmsg(&format!("the data key was made for patch level {wanted}, adopted from its version binding"));
         }
-        if bound.vendor_patchlevel > patch_date_number(&versions[2]).unwrap_or(0) {
-            versions[2] = patch_date_text(bound.vendor_patchlevel);
+        if let Some(current) = value_of(&versions, "ro.vendor.build.security_patch")
+            && bound.vendor_patchlevel > patch_date_number(&current).unwrap_or(0)
+        {
+            if let Some(v) = versions.iter_mut().find(|(n, _)| n == "ro.vendor.build.security_patch") { v.1 = patch_date_text(bound.vendor_patchlevel); }
             let _ = skyward_sys::kmsg(&format!("the data key was made for vendor patch {}, adopted from its version binding", bound.vendor_patchlevel));
         }
     }
-    for (name, value) in BUILD_VERSION.iter().copied().zip(versions.iter()) {
+    for (name, value) in &versions {
         if skyward_sys::prop(name).as_deref() != Some(value.as_str()) {
             skyward_sys::set_prop(name, value)?;
         }
         skyward_sys::kmsg(&format!("{name} is the installed system's {value}"))?;
     }
-    Ok(())
 }
 
 /// The recovery service. Its own folder is made and its log kept there from

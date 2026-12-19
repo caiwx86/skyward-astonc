@@ -481,11 +481,22 @@ pub fn installed_props(slot: Slot) -> Result<HashMap<String, String>> {
             let path = m.mount_point.join(f);
             match fs::metadata(&path) {
                 Err(e) if e.kind() == ErrorKind::NotFound => continue,
-                Err(e) => return Err(e).with_context(|| format!("stat {}", path.display())),
+                // One damaged properties file - a partition that needs
+                // cleaning, a bad block - must not cost the whole phone its
+                // description. The key service and the other programs are
+                // started from that description, so losing all of it here
+                // would leave the data partition locked for good. Skip this
+                // file and read whatever is still sound on the other
+                // partitions; say what was skipped in the kernel log.
+                Err(e) => {
+                    let _ = skyward_sys::kmsg(&format!("properties at {} not read: {e:#}", path.display()));
+                    continue;
+                }
                 Ok(_) => {}
             }
-            rsproperties::load_properties_from_file(&path, None, "u:r:init:s0", &mut props)
-                .with_context(|| format!("read {}", path.display()))?;
+            if let Err(e) = rsproperties::load_properties_from_file(&path, None, "u:r:init:s0", &mut props) {
+                let _ = skyward_sys::kmsg(&format!("properties at {} not read: {e:#}", path.display()));
+            }
         }
     }
     Ok(props)
