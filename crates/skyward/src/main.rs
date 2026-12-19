@@ -1205,7 +1205,16 @@ fn try_align_boot_slot_to_data_key() -> Result<()> {
         // This slot gives the boot patch the key needs; a switch that was
         // tried before has done its work and is forgotten.
         if marker.exists() {
-            let _ = std::fs::remove_file(marker);
+            let forgotten = (|| -> Result<()> {
+                skyward_vab::metadata_writable(true).context("make /metadata writable to forget the slot tried before")?;
+                let outcome = std::fs::remove_file(marker).with_context(|| format!("remove {}", marker.display()));
+                let back = skyward_vab::metadata_writable(false).context("make /metadata read-only again");
+                outcome?;
+                back
+            })();
+            if let Err(e) = forgotten {
+                let _ = skyward_sys::kmsg(&format!("the slot tried before was not forgotten: {e:#}"));
+            }
         }
         return Ok(());
     }
@@ -1268,14 +1277,28 @@ fn try_align_boot_slot_to_data_key() -> Result<()> {
     }
     let control = control.ok_or_else(|| last.expect("looked up the boot control"))?;
     control.set_active(other).with_context(|| format!("have slot {} start next", other.letter()))?;
-    if let Some(parent) = marker.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    {
-        use std::io::Write;
-        let mut file = std::fs::File::create(marker).with_context(|| format!("write {}", marker.display()))?;
-        file.write_all(other.letter().as_bytes()).with_context(|| format!("write {}", marker.display()))?;
-        file.sync_all().with_context(|| format!("flush {}", marker.display()))?;
+    // /metadata is mounted read-only for the recovery's ordinary life.
+    // Writing the tried-slot marker without making it writable used to fail
+    // and leave the new slot unstarted even after the boot control was set.
+    // A failure to note it must not undo the start the phone was told to take.
+    let recorded = (|| -> Result<()> {
+        skyward_vab::metadata_writable(true).context("make /metadata writable to record the slot to start next")?;
+        let outcome = (|| -> Result<()> {
+            if let Some(parent) = marker.parent() {
+                std::fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
+            }
+            use std::io::Write;
+            let mut file = std::fs::File::create(marker).with_context(|| format!("write {}", marker.display()))?;
+            file.write_all(other.letter().as_bytes()).with_context(|| format!("write {}", marker.display()))?;
+            file.sync_all().with_context(|| format!("flush {}", marker.display()))?;
+            Ok(())
+        })();
+        let back = skyward_vab::metadata_writable(false).context("make /metadata read-only again");
+        outcome?;
+        back
+    })();
+    if let Err(e) = recorded {
+        let _ = skyward_sys::kmsg(&format!("the slot to start next was not recorded: {e:#}"));
     }
     let _ = skyward_sys::kmsg(&format!(
         "slot {} starts next so its boot image gives the data key's boot patch; restarting recovery",
