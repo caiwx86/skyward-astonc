@@ -520,8 +520,6 @@ optimizes = "Sau khi cập nhật, hệ thống tự tối ưu hóa trong nền,
 merging = "Hợp nhất"
 merging_note = "Phân vùng trong super chỉ được flash sau khi hợp nhất xong. Việc hợp nhất vẫn tiếp tục sau khi quay lại."
 cant_go_back = "Sau khi hợp nhất, không thể trở về hệ thống trước bản cập nhật."
-give_up = "Give up this update"
-give_up_note = "When given up, this update is not merged again and another package can be flashed."
 
 [relabel]
 rules_unread = "Không đọc được quy tắc SELinux của hệ thống: {why}"

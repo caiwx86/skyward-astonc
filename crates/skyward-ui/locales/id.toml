@@ -517,8 +517,6 @@ optimizes = "Setelah update, sistem mengoptimalkan diri di latar belakang, dan p
 merging = "Penggabungan update"
 merging_note = "Partisi di super tidak di-flash sampai penggabungan selesai. Penggabungan tetap berlanjut setelah Anda kembali."
 cant_go_back = "Setelah digabungkan, sistem sebelum update tidak dapat dikembalikan."
-give_up = "Give up this update"
-give_up_note = "When given up, this update is not merged again and another package can be flashed."
 
 [relabel]
 rules_unread = "Tidak dapat membaca aturan SELinux sistem: {why}"

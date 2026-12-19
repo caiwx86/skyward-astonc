@@ -216,11 +216,6 @@ impl App {
                 self.state.reset_keep = Some(keep);
                 self.refresh();
             }
-            Action::CancelUpdate => {
-                if matches!(self.state.update, Standing::Waiting | Standing::Writing) {
-                    return vec![Effect::CancelUpdate];
-                }
-            }
             // A reset that cannot start yet says what it waits for.
             Action::Confirm(Confirm::FactoryReset) if self.reset_waits(now) => {}
             Action::Confirm(_) => self.say(l.pick(texts::toast::SLIDE_RIGHT), now),

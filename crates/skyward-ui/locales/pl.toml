@@ -526,8 +526,6 @@ optimizes = "Po aktualizacji system optymalizuje się w tle, a telefon może prz
 merging = "Scalanie"
 merging_note = "Partycje w super nie są flashowane do zakończenia scalania. Po wyjściu z tej strony scalanie trwa dalej."
 cant_go_back = "Po scaleniu nie da się wrócić do systemu sprzed aktualizacji."
-give_up = "Give up this update"
-give_up_note = "When given up, this update is not merged again and another package can be flashed."
 
 [relabel]
 rules_unread = "Nie udało się odczytać reguł SELinux systemu: {why}"

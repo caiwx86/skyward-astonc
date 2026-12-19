@@ -3267,14 +3267,6 @@ impl Pages<'_> {
                 skyward_sys::kmsg("merging the update, as the update page asked")?;
                 self.merger = Some(merge::Merger::start(slot, true)?);
             }
-            Effect::CancelUpdate => {
-                let slot = self.info.slot.context("only an A/B phone can give up an update")?;
-                skyward_sys::kmsg("giving up the update that waits to merge, as the update page asked")?;
-                merge::cancel(slot)?;
-                self.app.set_update(skyward_vab::standing(slot)?);
-                read_details(self.cfg, &mut self.info, &mut self.unread.details, &mut self.app)?;
-                self.app.refresh();
-            }
             Effect::Wlan(on) => wlan_worker(&self.wlan)?.send(if on { wlan::Command::On } else { wlan::Command::Off }),
             Effect::ScanWlan => {
                 self.scanned_at = Instant::now();

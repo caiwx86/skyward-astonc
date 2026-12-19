@@ -520,8 +520,6 @@ optimizes = "Nach dem Update optimiert sich das System im Hintergrund, und das T
 merging = "Update-Merge"
 merging_note = "Partitionen in super werden erst nach dem Merge geflasht. Der Merge läuft weiter, wenn du zurückgehst."
 cant_go_back = "Nach dem Merge gibt es keinen Weg zurück zum System vor dem Update."
-give_up = "Give up this update"
-give_up_note = "When given up, this update is not merged again and another package can be flashed."
 
 [relabel]
 rules_unread = "Die SELinux-Regeln des Systems konnten nicht gelesen werden: {why}"

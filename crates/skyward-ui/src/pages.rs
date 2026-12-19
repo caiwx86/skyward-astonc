@@ -2970,17 +2970,15 @@ pub fn update(cx: &Ctx) -> Frame {
     let merging = l.pick(texts::update::MERGING);
     y = if y == top { widgets::section_first(&mut c, t, f, y, merging) } else { widgets::section(&mut c, t, f, y, merging) };
     y = widgets::list(&mut c, t, f, y, &[row]).bottom;
-    if matches!(s.update, Standing::Waiting | Standing::Writing) {
-        if s.update == Standing::Waiting {
-            let (label, danger) = confirm_label(Confirm::Merge, cx.state);
-            let track = widgets::confirm(&mut c, t, f, y + t.m.dp(28.0), label, danger, s.confirm);
-            out.push(Hit { rect: track, action: Action::Confirm(Confirm::Merge) });
-            y = widgets::footnote(&mut c, t, f, track.y + track.h, l.pick(texts::update::CANT_GO_BACK));
-        }
-        let cancel = Row::new(l.pick(texts::update::GIVE_UP));
-        let choices = widgets::list(&mut c, t, f, y + t.m.card_gap, &[cancel]);
-        out.extend(hits(&choices.rows, &[Action::CancelUpdate]));
-        y = widgets::footnote(&mut c, t, f, choices.bottom, l.pick(texts::update::GIVE_UP_NOTE));
+    // Do not offer "give up": Virtual A/B has already shrunk this slot's
+    // super extents. Deleting /metadata/ota's snapshots and setting state
+    // None leaves no snapshot to restore them (the product filesystem
+    // then reports bogus i_mode), so only merging or reflashing is safe.
+    if s.update == Standing::Waiting {
+        let (label, danger) = confirm_label(Confirm::Merge, cx.state);
+        let track = widgets::confirm(&mut c, t, f, y + t.m.dp(28.0), label, danger, s.confirm);
+        out.push(Hit { rect: track, action: Action::Confirm(Confirm::Merge) });
+        y = widgets::footnote(&mut c, t, f, track.y + track.h, l.pick(texts::update::CANT_GO_BACK));
     }
     Frame::new(t, fit(c, t, y), out, l.pick(texts::page::UPDATE), top)
 }

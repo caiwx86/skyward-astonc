@@ -523,8 +523,6 @@ optimizes = "Dopo l'aggiornamento il sistema si ottimizza in background, e per 1
 merging = "Unione aggiornamento"
 merging_note = "Le partizioni in super non vengono flashate finché l'unione non è terminata. L'unione prosegue anche se torni indietro."
 cant_go_back = "Dopo l'unione non si può tornare al sistema precedente all'aggiornamento."
-give_up = "Give up this update"
-give_up_note = "When given up, this update is not merged again and another package can be flashed."
 
 [relabel]
 rules_unread = "Impossibile leggere le regole SELinux del sistema: {why}"

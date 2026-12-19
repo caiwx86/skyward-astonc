@@ -3,7 +3,7 @@
 //! two seconds until it ends, the bootloader told where it stands through
 //! the phone's own boot control. On a thread of its own for the screen.
 
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result};
 use skyward_binder::driver::Binder;
 use skyward_sys::worker::Worker;
 use skyward_vab::boot::BootControl;
@@ -40,34 +40,6 @@ pub fn run(slot: Slot, start: bool, each: &mut dyn FnMut(&Merge)) -> Result<Merg
     let merge = merged?;
     back?;
     Ok(merge)
-}
-
-/// Give up the update that waits to merge in the slot the phone runs
-/// from: the update's state goes back to None (so update_engine can start
-/// another), and the boot loader is told there is no merge. Then the
-/// recovery may write over that slot again.
-pub fn cancel(slot: Slot) -> Result<()> {
-    let (binder, hardware) = (Binder::open()?, Binder::hardware()?);
-    let control = BootControl::open(&binder, &hardware)?;
-    skyward_vab::metadata_writable(true).context("make /metadata writable to give the update up")?;
-    let outcome = (|| -> Result<()> {
-        let snaps = skyward_vab::snapshots::Snapshots::lock(true)?.context("no update is waiting to merge")?;
-        let state = snaps.state()?;
-        ensure!(
-            matches!(state, skyward_vab::UpdateState::Initiated | skyward_vab::UpdateState::Unverified),
-            "only an update being written or waiting to merge can be given up"
-        );
-        if state == skyward_vab::UpdateState::Unverified {
-            ensure!(snaps.side(slot)? == skyward_vab::snapshots::Side::Target, "the update does not wait in the slot the phone runs from");
-        }
-        let tell = |status| control.set_merge_status(status);
-        snaps.cancel(&tell)?;
-        Ok(())
-    })();
-    let back = skyward_vab::metadata_writable(false).context("make /metadata read-only again");
-    outcome?;
-    back?;
-    Ok(())
 }
 
 pub enum Event {

@@ -126,25 +126,6 @@ mod tests {
     }
 
     #[test]
-    fn an_update_waiting_offers_to_be_given_up() {
-        let (f, i) = (fonts(), info());
-        let mut app = App::new(Screen::Advanced, W, H, PPD);
-        app.set_update(Standing::Waiting);
-        assert_eq!(tap(&mut app, &f, &i, Action::Open(Screen::Update)), vec![Effect::ReadUpdate]);
-        assert_eq!(tap(&mut app, &f, &i, Action::CancelUpdate), vec![Effect::CancelUpdate]);
-        assert_eq!(app.state.update, Standing::Waiting, "the runtime says where the update stands after it is given up");
-    }
-
-    #[test]
-    fn an_update_still_being_written_can_be_given_up() {
-        let (f, i) = (fonts(), info());
-        let mut app = App::new(Screen::Advanced, W, H, PPD);
-        app.set_update(Standing::Writing);
-        assert_eq!(tap(&mut app, &f, &i, Action::Open(Screen::Update)), vec![Effect::ReadUpdate]);
-        assert_eq!(tap(&mut app, &f, &i, Action::CancelUpdate), vec![Effect::CancelUpdate]);
-    }
-
-    #[test]
     fn the_home_pages_word_on_a_waiting_update_opens_its_page() {
         let (f, mut i) = (fonts(), info());
         i.snapshot = SnapshotState::Snapshotted;

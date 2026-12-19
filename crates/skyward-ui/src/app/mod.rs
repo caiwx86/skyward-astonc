@@ -321,8 +321,6 @@ pub enum Action {
     ForgetWifi,
     /// A swipe-to-confirm track; dragging the knob to the far end confirms.
     Confirm(Confirm),
-    /// Give up the update that waits to merge.
-    CancelUpdate,
     /// The pattern grid on the unlock page.
     Pattern,
     /// Start receiving a package over USB.
@@ -747,9 +745,6 @@ pub enum Effect {
     /// Merge the update that waits in the slot the phone runs from,
     /// telling how it goes with [`App::set_update`].
     Merge,
-    /// Give up the update that waits to merge, so the slot may be written
-    /// over again.
-    CancelUpdate,
     /// Read the root solution and the modules it serves, telling them with
     /// [`App::set_modules`].
     ReadModules,

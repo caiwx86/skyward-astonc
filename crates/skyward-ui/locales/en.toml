@@ -604,8 +604,6 @@ optimizes = "After the update the system optimizes itself in the background, and
 merging = "Merging"
 merging_note = "Partitions in super aren't flashed until it merges. Merging goes on after going back."
 cant_go_back = "Once merged, the system from before the update can't come back."
-give_up = "Give up this update"
-give_up_note = "When given up, this update is not merged again and another package can be flashed."
 
 [relabel]
 rules_unread = "Couldn't read the system's SELinux rules: {why}"
