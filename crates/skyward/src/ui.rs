@@ -1960,8 +1960,9 @@ impl<'a> Pages<'a> {
             }
             self.app.set_update(standing);
         }
-        // Without the bundle of the vendor interface's libraries the
-        // supplicant does not start, and the WLAN page says why. The WLAN
+        // The supplicant takes the libraries it needs from the ramdisk and
+        // the bundle of the vendor interface's libraries; where either is
+        // missing it does not start, and the WLAN page says why. The WLAN
         // comes on where its switch was left on at the start before, and
         // the pages start with nothing asked of them: work the system asked
         // for goes on with the WLAN off, and fastboot shows no pages until

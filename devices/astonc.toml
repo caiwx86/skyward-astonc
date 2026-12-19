@@ -104,13 +104,15 @@ groups = ["root", "system", "wakelock", "graphics"]
 #
 # The driver asks the firmware loader for `wlan/WCNSS_qcom_cfg.ini`, which
 # is the copy persist carries; board data is found through the recovery's
-# firmware_directories (`/odm/etc/wifi`, `/vendor/firmware_mnt/image`).
-# wpa_supplicant runs on the recovery's own libraries before the vendor
-# partition's, and registers its maker's own service beside Android's,
-# which the service directory is told of from the installed system's
-# descriptions. Whether a network joined reaches the internet is asked of
-# the page the stock system's NetworkStack names, which answers 204 over
-# plain HTTP.
+# firmware_directories (`/odm/etc/wifi`, `/vendor/firmware_mnt/image`),
+# which are on the odm and modem partitions. wpa_supplicant and the wifi
+# and keystore libraries the recovery's own folders lack travel in the
+# recovery ramdisk (resources/wlan/astonc), so the WLAN reads nothing of
+# the vendor partition; it registers its maker's own service beside
+# Android's, which the service directory is told of from the installed
+# system's descriptions. Whether a network joined reaches the internet is
+# asked of the page the stock system's NetworkStack names, which answers
+# 204 over plain HTTP.
 [wlan]
 modules = ["cnss_prealloc", "cnss_utils", "cnss_plat_ipc_qmi_svc", "cnss_nl", "cnss2", "qca_cld3_kiwi_v2"]
 writes = [{ path = "/sys/kernel/cnss/fs_ready", value = "1" }]
@@ -118,8 +120,8 @@ firmware = [
     { name = "wlan/WCNSS_qcom_cfg.ini", path = "/mnt/vendor/persist/wlan/WCNSS_qcom_cfg.ini" },
 ]
 interface = "wlan0"
-supplicant = "/vendor/bin/hw/wpa_supplicant"
-libraries = ["/system/lib64", "/vendor/lib64"]
+supplicant = "/skyward/wlan/wpa_supplicant"
+libraries = ["/system/lib64", "/skyward/wlan/lib64"]
 service = "android.hardware.wifi.supplicant.ISupplicant/default"
 probe = "http://connectivitycheck.gstatic.cn/generate_204"
 # The chip loads its firmware from the modem partition once the platform

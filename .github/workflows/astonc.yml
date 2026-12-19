@@ -108,6 +108,7 @@ jobs:
             --mono resources/fonts/KirkMono-Regular.ttf --mono-license resources/fonts/KirkMono-OFL.txt \
             --kernel-su resources/kernelsu \
             --coloros17 resources/coloros17 \
+            --wlan resources/wlan/$DEVICE \
             --out "out/$name.img"
           echo "name=$name" >> "$GITHUB_OUTPUT"
       # The image is the whole partition, flashed as it is, and most of it

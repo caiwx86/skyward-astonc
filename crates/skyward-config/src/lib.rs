@@ -49,6 +49,11 @@ pub mod ramdisk {
     pub const TASK_PROFILES: &str = "system/etc/task_profiles.json";
     /// The init rules that set up file transfer's USB function.
     pub const MTP_RC: &str = "system/etc/init/skyward-mtp.rc";
+    /// The WLAN's own wpa_supplicant, carried in the recovery ramdisk on
+    /// phones whose WLAN does not read the vendor partition.
+    pub const WLAN_SUPPLICANT: &str = "skyward/wlan/wpa_supplicant";
+    /// The libraries the bundled wpa_supplicant needs beside Android's.
+    pub const WLAN_LIBRARIES: &str = "skyward/wlan/lib64";
 
     /// Whether the running root is Skyward's recovery ramdisk.
     pub fn in_recovery() -> bool {
@@ -151,10 +156,14 @@ pub struct Wlan {
     pub firmware: Vec<Firmware>,
     /// The network interface the driver makes.
     pub interface: String,
-    /// The phone's own wpa_supplicant.
+    /// The wpa_supplicant that joins networks: the phone's own on the
+    /// vendor partition where the recovery leaves it there, or the copy
+    /// the recovery carries (see `ramdisk::WLAN_SUPPLICANT`).
     pub supplicant: String,
     /// Directories for its LD_LIBRARY_PATH, searched in order and before
     /// the libraries of the vendor interface the phone was built against.
+    /// Where the recovery carries the libraries, they are in
+    /// `ramdisk::WLAN_LIBRARIES`, not the vendor partition's folder.
     #[serde(default)]
     pub libraries: Vec<String>,
     /// The service it registers with the service directory as it starts,
@@ -1192,7 +1201,8 @@ mod tests {
         assert_eq!(wlan.firmware[0].name, "wlan/WCNSS_qcom_cfg.ini");
         assert_eq!(wlan.firmware[0].path, "/mnt/vendor/persist/wlan/WCNSS_qcom_cfg.ini");
         assert_eq!(wlan.writes, [Write { path: "/sys/kernel/cnss/fs_ready".into(), value: "1".into() }]);
-        assert_eq!(wlan.libraries, ["/system/lib64", "/vendor/lib64"]);
+        assert_eq!(wlan.supplicant, format!("/{}", ramdisk::WLAN_SUPPLICANT), "the supplicant is carried in the recovery ramdisk");
+        assert_eq!(wlan.libraries, ["/system/lib64".to_string(), format!("/{}", ramdisk::WLAN_LIBRARIES)], "its libraries are the ramdisk's, not the vendor partition's");
         assert_eq!(wlan.probe, "http://connectivitycheck.gstatic.cn/generate_204");
         assert!(wlan.warm_at_startup);
         assert_eq!(cfg.services.iter().map(|s| s.path.as_str()).collect::<Vec<_>>(), ["/vendor/bin/sh"]);

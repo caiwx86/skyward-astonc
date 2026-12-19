@@ -4,13 +4,29 @@
 //! on, each whatever the other does, and nothing with both off.
 
 use crate::{prop, set_prop, wait_prop};
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
 static ADB: AtomicBool = AtomicBool::new(true);
 static MTP: AtomicBool = AtomicBool::new(false);
+
+/// Held by every call that asks init to change what the port offers, and
+/// by a caller that keeps the port off while it does work a gadget must
+/// not be active for: cnss's fs_ready may only be written with the port
+/// down, and nothing may bring the gadget up in the middle of that.
+static CHANGING: Mutex<()> = Mutex::new(());
+
+fn changing() -> MutexGuard<'static, ()> {
+    CHANGING.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Whether the port holds nothing: init has taken every function off it.
+fn down() -> bool {
+    ["sys.usb.config", "sys.usb.state"].iter().all(|name| prop(name).as_deref() == Some("none"))
+}
 
 /// What the port offers while nothing else has it.
 pub fn resting() -> &'static str {
@@ -46,6 +62,12 @@ pub fn set_mtp(on: bool) {
 /// Ask init for `config` and wait until it is in place. Going to "none"
 /// also waits for adbd to be gone, so its function is free.
 pub fn set(config: &str, timeout: Duration) -> Result<()> {
+    let _one_at_a_time = changing();
+    set_holding(config, timeout)
+}
+
+/// `set`, with the lock already held.
+fn set_holding(config: &str, timeout: Duration) -> Result<()> {
     set_prop("sys.usb.config", config)?;
     wait_prop("sys.usb.state", config, timeout)?;
     if config == "none" {
@@ -58,6 +80,14 @@ pub fn set(config: &str, timeout: Duration) -> Result<()> {
     Ok(())
 }
 
+/// Ask init for `config` without waiting for the port to take it on. It
+/// waits for whatever holds the port off to finish first, so what it asks
+/// for cannot come up in the middle of that.
+pub fn request(config: &str) -> Result<()> {
+    let _one_at_a_time = changing();
+    set_prop("sys.usb.config", config)
+}
+
 /// Hand the port to `config` through "none", which stops the programs
 /// serving it and takes every function off; init then sets the port up
 /// once the programs behind the new configuration are ready. A port that
@@ -66,14 +96,47 @@ pub fn set(config: &str, timeout: Duration) -> Result<()> {
 /// last line writes whatever is asked for then as the port's state, before
 /// the port is set up.
 pub fn switch(config: &str, timeout: Duration) -> Result<()> {
-    let holds_nothing = [prop("sys.usb.config"), prop("sys.usb.state")].iter().all(|held| held.as_deref() == Some("none"));
-    if !holds_nothing {
-        set("none", timeout)?;
+    let _one_at_a_time = changing();
+    switch_holding(config, timeout)
+}
+
+/// `switch`, with the lock already held.
+fn switch_holding(config: &str, timeout: Duration) -> Result<()> {
+    if !down() {
+        set_holding("none", timeout)?;
     }
     if config == "none" {
         return Ok(());
     }
-    set(config, timeout)
+    set_holding(config, timeout)
+}
+
+/// Run `work` with the port held off, so no USB gadget is active while it
+/// runs: cnss's fs_ready may only be written then. Where the port is up,
+/// it is taken through "none" first, and handed back to what the recovery
+/// wants it to offer once `work` returns, whether it succeeded or not.
+/// Every change to the port takes the same lock, so nothing can bring a
+/// gadget back up while `work` runs.
+pub fn with_port_off<T>(timeout: Duration, work: impl FnOnce() -> Result<T>) -> Result<T> {
+    let _one_at_a_time = changing();
+    let taken = !down();
+    if taken {
+        set_holding("none", timeout)?;
+    }
+    let done = work();
+    let back = if taken {
+        let restore = resting();
+        if restore == "none" {
+            Ok(())
+        } else {
+            set_holding(restore, timeout).with_context(|| format!("hand the port back to {restore}"))
+        }
+    } else {
+        Ok(())
+    };
+    let out = done?;
+    back?;
+    Ok(out)
 }
 
 #[cfg(test)]

@@ -80,6 +80,13 @@ enum Cmd {
         /// partitions after a ColorOS 17 system update is installed.
         #[arg(long)]
         coloros17: Option<PathBuf>,
+        /// A folder holding the WLAN's own programs for a phone whose
+        /// WLAN does not read the vendor partition: `wpa_supplicant` and,
+        /// under `lib64/`, the libraries it needs beside the recovery's
+        /// own. The device configuration names the same files under
+        /// `skyward/wlan` in the ramdisk.
+        #[arg(long)]
+        wlan: Option<PathBuf>,
         #[arg(long)]
         out: PathBuf,
     },
@@ -137,7 +144,7 @@ fn main() -> Result<()> {
             img.kernel = BootImage::read(&kernel)?.kernel;
             write(&out, &img, &img.to_bytes()?)
         }
-        Cmd::Recovery { stock, binary, system_init, config, font, mono, mono_license, kernel_su, coloros17, out } => {
+        Cmd::Recovery { stock, binary, system_init, config, font, mono, mono_license, kernel_su, coloros17, wlan, out } => {
             let size = partition_size(&stock)?;
             let mut img = BootImage::read(&stock)?;
             let mut rd = Ramdisk::decode(&img.ramdisk)?;
@@ -199,6 +206,23 @@ fn main() -> Result<()> {
             if let Some(dir) = &coloros17 {
                 rd.add(paths::COLOROS17_ABL, 0o644, read(&dir.join("abl.img"))?)?;
                 rd.add(paths::COLOROS17_ENGINEERING_CDT, 0o644, read(&dir.join("engineering_cdt.img"))?)?;
+            }
+            let carried = |path: &str| path.trim_start_matches('/').starts_with("skyward/wlan/");
+            if let Some(w) = &device.wlan
+                && (carried(&w.supplicant) || w.libraries.iter().any(|l| carried(l)))
+            {
+                ensure!(wlan.is_some(), "{} names the WLAN carried in the ramdisk; give --wlan <dir>", config.display());
+            }
+            if let Some(dir) = &wlan {
+                let (supplicant, libraries) = wlan_files(dir)?;
+                rd.add(paths::WLAN_SUPPLICANT, 0o755, read(&supplicant)?)?;
+                for library in libraries {
+                    let name = library
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .with_context(|| format!("{} is not a plain file name", library.display()))?;
+                    rd.add(&format!("{}/{name}", paths::WLAN_LIBRARIES), 0o644, read(&library)?)?;
+                }
             }
             // A stock ramdisk may run logd without any scheduling profiles,
             // and logd stops as soon as it cannot find the one it asks for.
@@ -394,9 +418,51 @@ fn list(image: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The files of a WLAN bundle the recovery carries: `wpa_supplicant` and
+/// the `.so` libraries under `lib64/`, sorted by name. A folder without
+/// the program or without a library is refused.
+fn wlan_files(dir: &Path) -> Result<(PathBuf, Vec<PathBuf>)> {
+    let supplicant = dir.join("wpa_supplicant");
+    ensure!(supplicant.is_file(), "{} holds no wpa_supplicant", dir.display());
+    let lib64 = dir.join("lib64");
+    let mut libraries: Vec<PathBuf> = std::fs::read_dir(&lib64)
+        .with_context(|| format!("read {}", lib64.display()))?
+        .map(|entry| entry.map(|e| e.path()))
+        .collect::<std::io::Result<Vec<_>>>()?
+        .into_iter()
+        .filter(|path| path.extension().is_some_and(|ext| ext == "so"))
+        .collect();
+    libraries.sort();
+    ensure!(!libraries.is_empty(), "{} holds no .so libraries", lib64.display());
+    for path in &libraries {
+        ensure!(path.is_file(), "{} is not a file", path.display());
+    }
+    Ok((supplicant, libraries))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wlan_bundle_carries_its_program_and_sorted_libraries() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib64 = dir.path().join("lib64");
+        std::fs::create_dir_all(&lib64).unwrap();
+        std::fs::write(dir.path().join("wpa_supplicant"), b"program").unwrap();
+        std::fs::write(lib64.join("b.so"), b"b").unwrap();
+        std::fs::write(lib64.join("a.so"), b"a").unwrap();
+        std::fs::write(lib64.join("README"), b"not a library").unwrap();
+        let (program, libraries) = wlan_files(dir.path()).unwrap();
+        assert_eq!(program, dir.path().join("wpa_supplicant"));
+        let names: Vec<String> = libraries.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        assert_eq!(names, ["a.so", "b.so"], "only the libraries, in order");
+        std::fs::remove_file(dir.path().join("wpa_supplicant")).unwrap();
+        assert!(wlan_files(dir.path()).is_err(), "a bundle without the program is refused");
+        std::fs::write(dir.path().join("wpa_supplicant"), b"program").unwrap();
+        std::fs::remove_dir_all(&lib64).unwrap();
+        assert!(wlan_files(dir.path()).is_err(), "a bundle without libraries is refused");
+    }
 
     #[test]
     fn a_phones_own_recovery_is_left_out_of_init() {

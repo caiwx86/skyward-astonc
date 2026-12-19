@@ -63,6 +63,10 @@ const SOCKET_WAIT: Duration = Duration::from_secs(10);
 /// How long the supplicant gets to end once asked to.
 const END_WAIT: Duration = Duration::from_secs(3);
 
+/// How long the port may take to go through "none" before cnss's fs_ready
+/// is written, and to come back to what the recovery offers afterwards.
+const PORT_OFF_WAIT: Duration = Duration::from_secs(5);
+
 /// How often a network joined is read for its signal.
 const POLL: Duration = Duration::from_secs(5);
 
@@ -763,16 +767,17 @@ impl Station {
 /// The driver work runs on a thread of its own: a vendor .ko whose init
 /// hangs in the kernel must never keep the screen and adb from coming up.
 pub struct Warmup {
-    /// Signalled once the driver is loaded and fs_ready is either written
-    /// or deliberately skipped, whether that succeeded or failed.
+    /// Signalled once the driver is loaded and fs_ready is written,
+    /// whether that succeeded or failed.
     loaded: Receiver<()>,
 }
 
 impl Warmup {
     /// Wait at most `timeout` for the driver part of the warm-up. Returns
     /// whether it finished in time. The caller then brings the port up
-    /// either way; the fs_ready write checks the port's real state before
-    /// it touches anything, so a late write cannot panic the kernel.
+    /// either way; a late fs_ready write holds the port off through the
+    /// lock every change of the port takes before it touches anything, so
+    /// it cannot panic the kernel.
     pub fn wait(&self, timeout: Duration) -> bool {
         self.loaded.recv_timeout(timeout).is_ok()
     }
@@ -806,9 +811,9 @@ pub fn warm(cfg: &Config, modules: Vec<PathBuf>) -> Option<Warmup> {
     }
 }
 
-/// Put the firmware in place, load the modules and write fs_ready. This
-/// runs on the caller's thread while the port is still off: the write must
-/// not be overtaken by the USB gadget coming up.
+/// Put the firmware in place, load the modules and write fs_ready while
+/// the port is held off: the write must not be overtaken by the USB gadget
+/// coming up.
 fn load_driver(cfg: &Config, modules: &[PathBuf]) -> Result<()> {
     // One at a time: the driver is loaded once whether the recovery warmed
     // it at startup or the pages turn it on, and neither waits on the other.
@@ -821,19 +826,20 @@ fn load_driver(cfg: &Config, modules: &[PathBuf]) -> Result<()> {
         for path in skyward_modules::load(modules, &cfg.modules)? {
             skyward_sys::kmsg(&format!("loaded {}", path.display()))?;
         }
-        for w in &cfg.writes {
+        if !cfg.writes.is_empty() {
             // Writing cnss's fs_ready while a USB gadget is active panics
             // this kernel into a freeze that answers neither the keys nor
-            // adb. Read the port's real state rather than trusting the
-            // startup order: on a normal start the port is still "none"
-            // and the write goes through; when the driver is late and the
-            // port is already up, skip the write and give up this WLAN
-            // rather than take the whole recovery down with it.
-            if skyward_sys::prop("sys.usb.state").is_some_and(|s| s != "none") {
-                let _ = skyward_sys::kmsg("cnss fs_ready not written: the USB port is up");
-                break;
-            }
-            fs::write(&w.path, &w.value).with_context(|| format!("write {} to {}", w.value, w.path))?;
+            // adb. Hold the port off through the write: at startup the
+            // recovery has already taken it off, and where the driver
+            // outlasted the wait for it or the pages ask later, the port
+            // is taken off here and handed back afterwards, under the lock
+            // every change to the port takes.
+            skyward_sys::usb::with_port_off(PORT_OFF_WAIT, || {
+                for w in &cfg.writes {
+                    fs::write(&w.path, &w.value).with_context(|| format!("write {} to {}", w.value, w.path))?;
+                }
+                Ok(())
+            })?;
         }
     }
     Ok(())

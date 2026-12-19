@@ -210,6 +210,7 @@ target/release/skyward-pack recovery \
   --font resources/fonts/MiSansVF.ttf \
   --mono resources/fonts/KirkMono-Regular.ttf \
   --mono-license resources/fonts/KirkMono-OFL.txt \
+  --wlan resources/wlan/astonc \
   --out out/skyward-astonc.img
 ```
 

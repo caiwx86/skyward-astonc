@@ -631,8 +631,9 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
     // The driver is loaded on its own thread so a vendor .ko that hangs in
     // the kernel cannot hold the screen and adb back. Keep the handle: just
     // before the port is configured we give it a bounded chance to finish,
-    // and carry on without it if it has not. Whether the write happens here
-    // at all is decided by the driver against the port's real state.
+    // and carry on without it if it has not. The write takes the port off
+    // under the lock every port change takes, so a driver that finishes
+    // late still writes it safely.
     let warmup = cfg
         .wlan
         .as_ref()
@@ -724,8 +725,8 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
     // Give the WLAN driver a bounded chance to write fs_ready before the
     // port is configured. A driver stuck in a kernel insmod must not keep
     // the recovery from showing its screen or opening adb: time out and
-    // let the port come up. The write itself is guarded by the port's real
-    // state, so a straggler cannot panic the kernel afterwards.
+    // let the port come up. The write itself holds the port off under the
+    // port's lock, so a straggler cannot panic the kernel afterwards.
     if let Some(w) = warmup
         && !w.wait(WLAN_DRIVER_WAIT)
     {
@@ -1292,11 +1293,15 @@ fn recovery() -> Result<()> {
         #[cfg(target_os = "android")]
         let rest = skyward_sys::usb::resting();
         // Keep the port off until prepare has warmed the WLAN: writing cnss's
-        // fs_ready with a USB gadget active panics this kernel. A recovery
-        // that ended with a function of its own in the port also left it
-        // there; going through "none" takes that function off.
-        if skyward_sys::prop("sys.usb.state").is_some_and(|s| s != "none") {
-            skyward_sys::usb::set("none", std::time::Duration::from_secs(5))?;
+        // fs_ready with a USB gadget active panics this kernel. init has
+        // already asked for adb by the time the recovery starts, while adbd
+        // may not have written its descriptors yet and sys.usb.state is
+        // still unset: switch reads both properties and takes the port
+        // through "none" whenever either says anything else, waiting until
+        // it is down. A recovery that ended with a function of its own in
+        // the port also left it there; this takes that function off too.
+        if let Err(e) = skyward_sys::usb::switch("none", std::time::Duration::from_secs(5)) {
+            skyward_sys::kmsg(&format!("the USB port was not taken off before the WLAN warms: {e:#}"))?;
         }
         let misc = bcb::misc();
         let message = bcb::read(&misc)?;
@@ -1386,10 +1391,11 @@ fn recovery() -> Result<()> {
             // The WLAN's driver is warmed during prepare (it writes cnss's
             // fs_ready), and that has to happen before a USB gadget is
             // configured: the vendor init writes it at post-fs-data for the
-            // same reason.  Bring the port up with adb now that prepare has
-            // finished, so a failure above is still inspectable.
+            // same reason. Bring the port up with adb now that prepare has
+            // finished, so a failure above is still inspectable. Asking
+            // through usb waits for any port-off write still under way.
             if rest != "none" {
-                skyward_sys::set_prop("sys.usb.config", rest)?;
+                skyward_sys::usb::request(rest)?;
             }
             let root = Path::new("/");
             ui::run(&cfg, &programs, &root.join(ramdisk::FONT), &root.join(ramdisk::MONO), kept, request, Screen::Home, None)
