@@ -120,14 +120,10 @@ Skyward 检查的是**本分支**的 Releases，而不是上游的。连接 WLAN
 
 KeyMint 检查 keyblob 中的四项版本绑定：`OS_VERSION`、`OS_PATCHLEVEL`、
 `VENDOR_PATCHLEVEL` 和 `BOOT_PATCHLEVEL`。前三项来自系统属性，可以由
-Skyward 从 keyblob 的明文 characteristics 采用；`BOOT_PATCHLEVEL` 是 bootloader
-从 vbmeta 的 `com.android.build.boot.security_patch` 传给 KeyMint 的，
-不能通过 `ro.vendor.boot_security_patch` 覆盖。
+Skyward 从 keyblob 的明文 characteristics 采用；在本机实测，`BOOT_PATCHLEVEL` 来自 bootloader 读的 boot 镜像头 `os_version` 的月份字段（boot_a 是 2026-11，boot_b 是 2026-10）；不是可写的 `ro.vendor.boot_security_patch`，也不是 `vbmeta` 的 `com.android.build.boot.security_patch` 属性（改了无效）。
 
 若日志出现 `upgradeKey ... INVALID_ARGUMENT (-38)`，说明 key 的绑定版本高于
-当前槽实际给 KeyMint 的版本（不是参数结构错误）。检查当前槽的 vbmeta boot
-security patch：老系统槽的 2026-10-01 解不开绑定 2026-11-01 的 17 版 data key，
-必须启动匹配的 17 槽（vbmeta 为 2026-11-01）。
+当前槽实际给 KeyMint 的版本（不是参数结构错误）。检查当前槽的 boot 镜像头 os_version 月份：老 boot 头 2026-10 解不开绑定 2026-11-01 的 17 版 data key，必须启动匹配的 17 槽。不要在未重签 AVB 时改 boot 头，会让该槽校验失败黑屏。
 
 若挂载 `vendor_dlkm_a` 报 `block count ... exceeds size of device`，说明该槽
 super 里的 vendor_dlkm 内容与文件系统大小不符。按对应原厂包的 vendor_dlkm
