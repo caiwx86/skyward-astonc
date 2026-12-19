@@ -930,10 +930,6 @@ none = "現在のシステムは変更されていません。"
 with_cache = "アプリ、アカウント、設定、内部ストレージを含む data パーティションを空にし、metadata パーティションと cache パーティションをフォーマットします"
 without_cache = "アプリ、アカウント、設定、内部ストレージを含む data パーティションを空にし、metadata パーティションをフォーマットします"
 
-[installed.leaving]
-power_off = "まもなく電源が切れます。"
-reboot = "まもなく再起動します。"
-
 [wipe]
 wiping = "消去中"
 wiping_share = "消去中 {p}%"

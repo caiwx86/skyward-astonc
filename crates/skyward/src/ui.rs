@@ -1473,9 +1473,6 @@ struct Pages<'a> {
     systems_worker: Option<systems::Worker>,
     /// Patching init_boot with KernelSU's LKM, on a thread of its own.
     kernelsu_patcher: Option<kernelsu::Patcher>,
-    /// An automatic patch after an update is the last thing before the phone
-    /// starts the system it patched, whether the patch went in or not.
-    kernelsu_leaves: bool,
     /// A switch the system asked for, under way; then the phone starts the
     /// system switched to.
     switch_asked: bool,
@@ -1828,7 +1825,6 @@ impl<'a> Pages<'a> {
             merger: None,
             systems_worker,
             kernelsu_patcher,
-            kernelsu_leaves: false,
             switch_asked: false,
             switched: false,
             servers: Arc::new(Mutex::new(Vec::new())),
@@ -2371,19 +2367,18 @@ impl Pages<'_> {
                 self.auto_kernel = false;
                 self.installer = None;
                 self.sideloading = false;
-                // A sideload or an update the system asked for is done
-                // with however it went, and so is rescue, once its page
-                // is left or the computer asks the phone to leave. A
-                // sideload asked to leaves on its own after it, and an
-                // update that went in does, once what the package or the
-                // request asked to be erased is.
+                // The request is done with however it went. After a package
+                // is installed (or fails) nothing here starts a reboot or
+                // poweroff on its own: the result stays on screen until the
+                // user chooses the restart button. A sideload's auto-reboot
+                // flag is not honored either.
                 if matches!(self.request.work, Work::Sideload { .. } | Work::Update(_) | Work::Rescue) {
                     self.done_with_request()?;
                 }
-                let (leaves, cache_after) = match &self.request.work {
-                    Work::Sideload { auto_reboot } => (*auto_reboot, script_cache),
-                    Work::Update(update) => (installed, script_cache || (installed && update.wipe_cache)),
-                    _ => (false, script_cache),
+                let cache_after = match &self.request.work {
+                    Work::Sideload { .. } => script_cache,
+                    Work::Update(update) => script_cache || (installed && update.wipe_cache),
+                    _ => script_cache,
                 };
                 if cache_after && !self.app.state.cache_partition {
                     skyward_sys::kmsg("the install asked for the cache partition to be erased, and the phone has none")?;
@@ -2391,13 +2386,11 @@ impl Pages<'_> {
                 if wipe_after {
                     ensure!(self.eraser.is_none(), "erasing is under way already");
                     self.eraser = Some(factory_reset(&mut self.app, false, false, None)?);
-                    self.erase_leaves = leaves;
+                    self.erase_leaves = false;
                 } else if cache_after && self.app.state.cache_partition {
                     ensure!(self.eraser.is_none(), "erasing is under way already");
                     self.eraser = Some(parts_wipe(&mut self.app, vec![Step::Cache], &self.cfg.wipe.logs, false, None, false)?);
-                    self.erase_leaves = leaves;
-                } else if leaves {
-                    self.leave_at = Some(now + LEAVE_AFTER_MS);
+                    self.erase_leaves = false;
                 }
                 // Rescue asked to come back is told so in misc, as
                 // Android's own recovery tells it.
@@ -2424,14 +2417,16 @@ impl Pages<'_> {
     /// before this recovery leaves. The patch runs on its own thread so the
     /// pages keep answering while init_boot is read, changed and written.
     fn auto_kernelsu(&mut self) -> Result<()> {
-        self.leave_at = None;
-        self.kernelsu_leaves = true;
         let slot = skyward_vab::current_slot()?.context("not an A/B phone")?.other();
         let patcher = self.kernelsu_patcher.as_mut().context("the KernelSU resources are not carried by this recovery")?;
+        // Automatic patching always reads the KMI off the slot whose
+        // init_boot is being patched. The manual page's KMI choice is for
+        // that page only: a stale choice must never make an automatic
+        // patch use a module for another kernel generation.
         patcher.send(kernelsu::Task::Patch {
             slot,
             adb: PathBuf::from(skyward_config::ramdisk::KSU_ADB),
-            kmi: self.app.state.kernelsu_kmi.clone(),
+            kmi: None,
         });
         let _ = skyward_sys::kmsg("install: patching the installed system's init_boot with the bundled KernelSU LKM");
         Ok(())
@@ -2464,22 +2459,12 @@ impl Pages<'_> {
                         applied.partition.display(), applied.kmi, applied.was_patched, applied.manager.display()
                     ))?;
                     self.app.report(skyward_ui::fmt::kernelsu_done(lang), now);
-                    // An automatic patch was the last thing before leaving;
-                    // the phone can start the system it just patched now.
-                    if self.kernelsu_leaves {
-                        self.kernelsu_leaves = false;
-                        self.leave_at = Some(now + LEAVE_AFTER_MS);
-                    }
+
                 }
                 kernelsu::Event::Failed(why) => {
                     skyward_sys::kmsg(&format!("kernelsu: patch failed: {why}"))?;
                     self.app.report(&skyward_ui::fmt::kernelsu_failed(lang, &why), now);
-                    // The system itself did install: a patch that did not go
-                    // in must not hold the phone in recovery indefinitely.
-                    if self.kernelsu_leaves {
-                        self.kernelsu_leaves = false;
-                        self.leave_at = Some(now + LEAVE_AFTER_MS);
-                    }
+
                 }
             }
         }

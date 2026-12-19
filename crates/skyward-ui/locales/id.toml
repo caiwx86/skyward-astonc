@@ -930,10 +930,6 @@ none = "Sistem saat ini tidak tersentuh."
 with_cache = "Mengosongkan partisi data, termasuk aplikasi, akun, setelan, dan penyimpanan internal, serta memformat partisi metadata dan cache"
 without_cache = "Mengosongkan partisi data, termasuk aplikasi, akun, setelan, dan penyimpanan internal, serta memformat partisi metadata"
 
-[installed.leaving]
-power_off = "Ponsel akan segera mati."
-reboot = "Ponsel akan segera dimulai ulang."
-
 [wipe]
 wiping = "Menghapus"
 wiping_share = "Menghapus {p}%"

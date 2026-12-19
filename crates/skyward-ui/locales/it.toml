@@ -942,10 +942,6 @@ none = "Il sistema attuale è intatto."
 with_cache = "Svuota la partizione data, comprese app, account, impostazioni e memoria interna, e formatta le partizioni metadata e cache"
 without_cache = "Svuota la partizione data, comprese app, account, impostazioni e memoria interna, e formatta la partizione metadata"
 
-[installed.leaving]
-power_off = "Spegnimento tra poco."
-reboot = "Riavvio tra poco."
-
 [wipe]
 wiping = "Cancellazione in corso"
 wiping_share = "Cancellazione {p}%"

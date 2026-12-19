@@ -948,10 +948,6 @@ none = "Bieżący system jest nienaruszony."
 with_cache = "Opróżnia partycję data, łącznie z aplikacjami, kontami, ustawieniami i pamięcią wewnętrzną, oraz formatuje partycje metadata i cache"
 without_cache = "Opróżnia partycję data, łącznie z aplikacjami, kontami, ustawieniami i pamięcią wewnętrzną, oraz formatuje partycję metadata"
 
-[installed.leaving]
-power_off = "Za chwilę nastąpi wyłączenie."
-reboot = "Za chwilę nastąpi restart."
-
 [wipe]
 wiping = "Czyszczenie"
 wiping_share = "Czyszczenie {p}%"

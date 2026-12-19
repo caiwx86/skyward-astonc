@@ -936,10 +936,6 @@ none = "Hệ thống hiện tại không bị ảnh hưởng."
 with_cache = "Làm trống phân vùng data, gồm cả ứng dụng, tài khoản, cài đặt và bộ nhớ trong, đồng thời định dạng phân vùng metadata và cache"
 without_cache = "Làm trống phân vùng data, gồm cả ứng dụng, tài khoản, cài đặt và bộ nhớ trong, đồng thời định dạng phân vùng metadata"
 
-[installed.leaving]
-power_off = "Sắp tắt nguồn."
-reboot = "Sắp khởi động lại."
-
 [wipe]
 wiping = "Đang xóa"
 wiping_share = "Đang xóa {p}%"

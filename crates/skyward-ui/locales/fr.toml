@@ -942,10 +942,6 @@ none = "Le système actuel est intact."
 with_cache = "Vide la partition data, y compris les applications, les comptes, les paramètres et le stockage interne, et formate les partitions metadata et cache"
 without_cache = "Vide la partition data, y compris les applications, les comptes, les paramètres et le stockage interne, et formate la partition metadata"
 
-[installed.leaving]
-power_off = "Le téléphone va s’éteindre dans un instant."
-reboot = "Le téléphone va redémarrer dans un instant."
-
 [wipe]
 wiping = "Effacement en cours"
 wiping_share = "Effacement {p}\u00A0%"

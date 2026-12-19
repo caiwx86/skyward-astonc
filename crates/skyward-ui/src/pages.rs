@@ -1574,7 +1574,7 @@ fn finished(
             let next = widgets::list(c, t, f, y + gap, &[restart]);
             out.extend(hits(&next.rows, &[Action::RebootTo(Target::System)]));
             let y = reflashed(c, cx, next.bottom);
-            afterwards_of(c, cx, y, true)
+            afterwards_of(c, cx, y)
         }
         Outcome::Flashed { partition, slots } => {
             let detail = match slots.as_slice() {
@@ -1594,7 +1594,7 @@ fn finished(
             acts.push(another);
             let next = widgets::list(c, t, f, y + gap, &rows);
             out.extend(hits(&next.rows, &acts));
-            afterwards_of(c, cx, next.bottom, true)
+            afterwards_of(c, cx, next.bottom)
         }
         Outcome::Ran { .. } => {
             let ran = l.pick(installed::SCRIPT_RAN);
@@ -1602,7 +1602,7 @@ fn finished(
             let next = widgets::list(c, t, f, y + gap, &[restart, again]);
             out.extend(hits(&next.rows, &[Action::RebootTo(Target::System), another]));
             let y = reflashed(c, cx, next.bottom);
-            let y = afterwards_of(c, cx, y, true);
+            let y = afterwards_of(c, cx, y);
             script_output(c, cx, y, rows)
         }
         Outcome::SystemInstalled { name } => {
@@ -1610,7 +1610,7 @@ fn finished(
             let y = widgets::list(c, t, f, top, &[standing(done, GREEN, Icon::Systems, &detail)]).bottom;
             let next = widgets::list(c, t, f, y + gap, &[Row::new(l.pick(texts::page::DUAL_BOOT)).icon(PURPLE, Icon::Systems)]);
             out.extend(hits(&next.rows, &[Action::Open(Screen::Systems)]));
-            afterwards_of(c, cx, next.bottom, true)
+            afterwards_of(c, cx, next.bottom)
         }
         Outcome::Cancelled => {
             let y = widgets::list(c, t, f, top, &[standing(l.pick(installed::CANCELLED), SLATE, Icon::Install, nothing_written)]).bottom;
@@ -1630,7 +1630,7 @@ fn finished(
             let next = widgets::list(c, t, f, y + gap, &rows);
             out.extend(hits(&next.rows, &acts));
             let y = widgets::footnote(c, t, f, next.bottom, nothing_written);
-            afterwards_of(c, cx, y, false)
+            afterwards_of(c, cx, y)
         }
         Outcome::Failed(failure) => {
             let (what, detail) = fmt::failure(l, failure, source);
@@ -1653,24 +1653,19 @@ fn finished(
                 y = widgets::footnote(c, t, f, y, &d);
             }
             let y = reflashed(c, cx, y);
-            let y = afterwards_of(c, cx, y, false);
+            let y = afterwards_of(c, cx, y);
             script_output(c, cx, y, rows)
         }
     }
 }
 
 /// What comes after an install, where it is not the user's to choose:
-/// rescue waits for the computer's next command, and a package the system
-/// asked for, once in, has the phone leave on its own.
-fn afterwards_of(c: &mut Canvas, cx: &Ctx, y: f32, installed: bool) -> f32 {
+/// rescue waits for the computer's next command. Every other package
+/// stays on its result screen; the restart button is the user's to press.
+fn afterwards_of(c: &mut Canvas, cx: &Ctx, y: f32) -> f32 {
     let l = cx.state.lang;
-    let leaving = match cx.state.asked.shutdown_after {
-        true => texts::installed::leaving::POWER_OFF,
-        false => texts::installed::leaving::REBOOT,
-    };
     match cx.state.source {
         Source::Rescue => widgets::footnote(c, cx.t, cx.f, y, l.pick(texts::installing::MORE_COMMANDS)),
-        Source::Asked { .. } if installed => widgets::footnote(c, cx.t, cx.f, y, l.pick(leaving)),
         _ => y,
     }
 }

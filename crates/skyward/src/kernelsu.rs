@@ -109,30 +109,46 @@ fn patch(by_name: &Path, resources: &Resources, slot: skyward_vab::Slot, adb: &P
         .map(|(kmi, path)| Ok((kmi.clone(), read(path)?)))
         .collect::<Result<Vec<(String, Vec<u8>)>>>()?;
     let modules: Vec<Module<'_>> = held.iter().map(|(kmi, bytes)| Module { kmi, bytes }).collect();
-    let kmi = match asked {
-        Some(kmi) => kmi,
-        None => detect_kmi(by_name, slot)?,
-    };
     let partition = by_name.join(format!("{}{}", skyward_kernelsu::INIT_BOOT, slot.suffix()));
     let assets = Assets { init: &init, modules: &modules, daemon: &daemon, manager: &manager };
-    skyward_kernelsu::apply(&partition, adb, &assets, &kmi)
+    if let Some(kmi) = asked {
+        return skyward_kernelsu::apply(&partition, adb, &assets, &kmi);
+    }
+    // Auto-detection may give more than one candidate (the target slot's
+    // boot banner and the running kernel). Try each candidate that has a
+    // bundled module instead of giving up on the first mismatch.
+    let candidates = detect_kmis(by_name, slot);
+    if candidates.is_empty() {
+        bail!("the kernel's KMI could not be read; choose a kernel version on the KernelSU page");
+    }
+    for kmi in &candidates {
+        if skyward_kernelsu::module_for(kmi, &modules).is_err() {
+            continue;
+        }
+        return skyward_kernelsu::apply(&partition, adb, &assets, kmi);
+    }
+    let carried = modules.iter().map(|m| m.kmi).collect::<Vec<_>>().join(", ");
+    bail!("no KernelSU module for the kernel KMI {}; this recovery carries: {carried}", candidates.join(", "));
 }
 
-/// The KMI of the kernel that slot boots, read off its boot image's
-/// `Linux version` banner, gzip-compressed ones included. Where that
-/// says nothing, the recovery's own kernel version is the next best
-/// answer — it is the stock build's kernel the phone was made on.
-fn detect_kmi(by_name: &Path, slot: skyward_vab::Slot) -> Result<String> {
+/// The KMIs the slot's boot kernel and the recovery's own kernel name, in
+/// that order, without duplicates. A boot image's `Linux version` banner
+/// works for uncompressed and gzip-compressed GKI kernels; the running
+/// kernel is the fallback where the boot image cannot be read or names no
+/// KMI.
+fn detect_kmis(by_name: &Path, slot: skyward_vab::Slot) -> Vec<String> {
+    let mut found = Vec::new();
     let boot = by_name.join(format!("boot{}", slot.suffix()));
     if let Ok(image) = std::fs::read(&boot)
         && let Some(kmi) = skyward_kernelsu::kmi_from_boot(&image)
     {
-        return Ok(kmi);
+        found.push(kmi);
     }
     if let Ok(version) = std::fs::read("/proc/version")
         && let Some(kmi) = skyward_kernelsu::kmi_from_version(&version)
+        && !found.contains(&kmi)
     {
-        return Ok(kmi);
+        found.push(kmi);
     }
-    bail!("the kernel's KMI could not be read; choose a kernel version on the KernelSU page")
+    found
 }

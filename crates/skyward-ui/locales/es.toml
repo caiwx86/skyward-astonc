@@ -942,10 +942,6 @@ none = "El sistema actual está intacto."
 with_cache = "Vacía la partición data, aplicaciones, cuentas, ajustes y almacenamiento interno incluidos, y formatea las particiones metadata y cache"
 without_cache = "Vacía la partición data, aplicaciones, cuentas, ajustes y almacenamiento interno incluidos, y formatea la partición metadata"
 
-[installed.leaving]
-power_off = "Se apagará en breve."
-reboot = "Se reiniciará en breve."
-
 [wipe]
 wiping = "Borrando"
 wiping_share = "Borrando {p}%"

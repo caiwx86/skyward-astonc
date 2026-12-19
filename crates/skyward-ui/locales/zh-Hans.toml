@@ -930,10 +930,6 @@ none = "当前系统未受影响。"
 with_cache = "清空 data 分区，包括应用、账户、设置和内部存储，并格式化 metadata 和 cache 分区"
 without_cache = "清空 data 分区，包括应用、账户、设置和内部存储，并格式化 metadata 分区"
 
-[installed.leaving]
-power_off = "即将自动关机。"
-reboot = "即将自动重启。"
-
 [wipe]
 wiping = "正在清除"
 wiping_share = "正在清除 {p}%"

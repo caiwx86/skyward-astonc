@@ -936,10 +936,6 @@ none = "Das aktuelle System ist unberührt."
 with_cache = "Leert die data-Partition samt Apps, Konten, Einstellungen und internem Speicher und formatiert die Partitionen metadata und cache"
 without_cache = "Leert die data-Partition samt Apps, Konten, Einstellungen und internem Speicher und formatiert die metadata-Partition"
 
-[installed.leaving]
-power_off = "Schaltet sich gleich aus."
-reboot = "Startet gleich neu."
-
 [wipe]
 wiping = "Wird gelöscht"
 wiping_share = "Wird gelöscht {p} %"

@@ -930,10 +930,6 @@ none = "目前的系統未受影響。"
 with_cache = "清空 data 分割區，包括應用程式、帳戶、設定和內部儲存空間，並格式化 metadata 和 cache 分割區"
 without_cache = "清空 data 分割區，包括應用程式、帳戶、設定和內部儲存空間，並格式化 metadata 分割區"
 
-[installed.leaving]
-power_off = "即將自動關機。"
-reboot = "即將自動重新啟動。"
-
 [wipe]
 wiping = "正在清除"
 wiping_share = "正在清除 {p}%"

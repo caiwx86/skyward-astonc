@@ -936,10 +936,6 @@ none = "Geçerli sisteme dokunulmadı."
 with_cache = "Uygulamalar, hesaplar, ayarlar ve dahili depolama dahil data bölümünü boşaltır, metadata ve cache bölümlerini biçimlendirir"
 without_cache = "Uygulamalar, hesaplar, ayarlar ve dahili depolama dahil data bölümünü boşaltır ve metadata bölümünü biçimlendirir"
 
-[installed.leaving]
-power_off = "Birazdan kapanacak."
-reboot = "Birazdan yeniden başlayacak."
-
 [wipe]
 wiping = "Temizleniyor"
 wiping_share = "Temizleniyor %{p}"

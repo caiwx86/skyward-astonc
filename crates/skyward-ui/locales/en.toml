@@ -1070,11 +1070,6 @@ with_cache = "Empties the data partition, apps, accounts, settings and internal 
 without_cache = "Empties the data partition, apps, accounts, settings and internal storage included, and formats the metadata partition"
 
 # What comes after an install the system asked for.
-[installed.leaving]
-power_off = "Powering off shortly."
-reboot = "Rebooting shortly."
-
-# The wipe page: everything, as a factory reset does, or parts on their own.
 [wipe]
 wiping = "Wiping"
 wiping_share = "Wiping {p}%"
