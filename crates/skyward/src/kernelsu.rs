@@ -204,7 +204,7 @@ fn inspect(by_name: &Path, resources: &Resources, picked: Option<&str>) -> [Kern
         }
 
         if row.status != KernelSuStatus::Unreadable {
-            row.status = version_status(&row);
+            row.status = version_status(row);
         }
     }
     rows
