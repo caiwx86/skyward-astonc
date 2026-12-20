@@ -608,8 +608,9 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
             Vec::new()
         }
     };
+    let mut modules_already_loaded = std::collections::BTreeSet::new();
     for name in &cfg.modules.load {
-        match skyward_modules::load(&folders, std::slice::from_ref(name)) {
+        match skyward_modules::load_more(&folders, std::slice::from_ref(name), &mut modules_already_loaded) {
             Ok(paths) => {
                 for path in paths {
                     skyward_sys::kmsg(&format!("loaded {}", path.display()))?;

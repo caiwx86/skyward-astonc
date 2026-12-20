@@ -30,12 +30,16 @@ pub fn source_dir(source: &str) -> Result<PathBuf> {
 /// keeps in system_dlkm; a module the kernel already has counts as loaded.
 /// Returns the files loaded, dependencies first.
 pub fn load(dirs: &[PathBuf], names: &[String]) -> Result<Vec<PathBuf>> {
+    load_more(dirs, names, &mut BTreeSet::new())
+}
+
+/// Like `load`, and skips any module named in `already` (adding the modules
+/// it loads). A caller loading several top-level modules in separate calls
+/// passes the same set so a dependency loaded from the ramdisk is not read
+/// again from another source through a later module's `modules.dep`.
+/// The set holds module file names; a module whose load fails is not added.
+pub fn load_more(dirs: &[PathBuf], names: &[String], already: &mut BTreeSet<String>) -> Result<Vec<PathBuf>> {
     let mut loaded = Vec::new();
-    // A dependency already loaded for an earlier requested module is not
-    // loaded again from another source: in particular, the haptic closure
-    // must not re-read the touch dependencies that came from the ramdisk
-    // through the vendor_boot copy of modules.dep.
-    let mut already = BTreeSet::new();
     for name in names {
         let file = format!("{name}.ko");
         let dir = dirs
@@ -44,7 +48,7 @@ pub fn load(dirs: &[PathBuf], names: &[String]) -> Result<Vec<PathBuf>> {
             .ok_or_else(|| anyhow!("{file} is in none of {dirs:?}"))?;
         let graph = parse_dep(dir)?;
         for m in graph.load_order(std::slice::from_ref(&file)) {
-            if !already.insert(m.clone()) {
+            if already.contains(&m) {
                 continue;
             }
             let path = match graph.resolve_path(&m) {
@@ -56,6 +60,7 @@ pub fn load(dirs: &[PathBuf], names: &[String]) -> Result<Vec<PathBuf>> {
                     .with_context(|| format!("{m} is listed in {}/modules.dep and no source holds it", dir.display()))?,
             };
             insmod(&path, "")?;
+            already.insert(m);
             loaded.push(path);
         }
     }
