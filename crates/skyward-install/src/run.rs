@@ -41,7 +41,6 @@ use std::time::{Duration, Instant};
 pub type Detach = Box<dyn FnOnce() -> Result<()> + Send>;
 
 const METADATA: &str = "/metadata";
-const DATA: &str = "/data";
 
 /// Where a zip's install script is put to run, as Android's recovery puts
 /// it, and the version of the interface the script is told it runs under.
@@ -498,10 +497,6 @@ fn install<S>(ctx: &mut Context, mount: &Mount<S>, size: u64, file_name: Option<
 /// user has picked how much room its root takes: its root goes into the
 /// data partition, which has to be open, and nothing of the installed
 /// system is written.
-fn install_system(_ctx: &Context, _contents: &skyward_systems::package::Contents) -> Result<Done> {
-    Ok(Done::Decided(Outcome::Refused(Refusal::Unknown)))
-}
-
 /// Whether the install waits for the user to agree before it writes. A
 /// file a single tap picked always does, and so does an update from the
 /// computer that erases all user data; what the system asked for it agreed
