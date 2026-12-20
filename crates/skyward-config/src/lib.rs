@@ -243,6 +243,20 @@ pub struct Firmware {
 pub struct Update {
     /// Where the questions are sent.
     pub server: String,
+    #[serde(default)]
+    pub provider: UpdateProvider,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub region: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateProvider {
+    #[default]
+    Xiaomi,
+    Oplus,
 }
 
 /// What a backup takes in and leaves out beyond what every Android phone
@@ -1224,6 +1238,10 @@ mod tests {
         assert_eq!(cfg.backup.efs, ["modemst1", "modemst2", "fsg", "fsc", "persist"]);
         assert!(cfg.wipe.logs.contains(&"/data/persist_log".to_string()));
         assert_eq!(cfg.stock, None);
+        let update = cfg.update.as_ref().expect("the Ace 3 has an online update catalog");
+        assert_eq!(update.provider, UpdateProvider::Oplus);
+        assert_eq!((update.model.as_deref(), update.region.as_deref()), (Some("PJE110"), Some("CN")));
+        assert_eq!(update.server, "https://ota.rkbkosp.cn/api/ota.php");
     }
 
     #[test]

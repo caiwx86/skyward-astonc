@@ -520,6 +520,8 @@ pub enum Action {
     CloseChoices,
     /// Ask the update server for the newest system.
     CheckUpdate,
+    /// Choose one of the releases a provider lists.
+    PickUpdate(usize),
     /// Download the newest system's full package, or carry on downloading
     /// it.
     Download,
@@ -779,6 +781,8 @@ pub enum Effect {
     /// Ask the update server for the newest system, telling what it
     /// answered with [`App::update_checked`].
     CheckUpdate,
+    /// Work out what storage holds of a newly chosen release.
+    ReadDownload(Release),
     /// Download `release`'s full package into [`DOWNLOADS`], telling how it
     /// goes with [`App::download_progress`] and [`App::download_ended`].
     Download(Release),

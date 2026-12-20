@@ -354,6 +354,10 @@ pub struct State {
     /// it.
     pub update_server: bool,
     pub check: Check,
+    /// The full catalog when the provider returns several releases.
+    pub update_catalog: Vec<Release>,
+    /// Which catalog entry is selected for download or installation.
+    pub update_pick: usize,
     pub have: Have,
     /// Downloading the newest system's full package, or how that last
     /// ended.
@@ -490,6 +494,8 @@ impl Default for State {
             show_password: false,
             update_server: false,
             check: Check::Idle,
+            update_catalog: Vec::new(),
+            update_pick: 0,
             have: Have::Nothing,
             download: None,
             skyward_check: SkywardCheck::Idle,
@@ -627,6 +633,11 @@ impl State {
             Check::Answered(Some(r)) => Some(r),
             _ => None,
         }
+    }
+
+    /// The release selected in a catalog, falling back to the single answer.
+    pub fn selected_release(&self) -> Option<&Release> {
+        self.update_catalog.get(self.update_pick).or_else(|| self.newest())
     }
 
     /// Whether the full package is being downloaded.

@@ -394,7 +394,7 @@ fn update_value(cx: &Ctx) -> &'static str {
     if let Some(job) = s.download.as_ref().filter(|job| job.outcome.is_none()) {
         return l.pick(if job.waiting { texts::update::WAITING_NETWORK } else { texts::update::DOWNLOADING });
     }
-    if s.newest().is_some_and(|r| cx.info.os_version.as_deref() != Some(r.version.as_str())) {
+    if s.selected_release().is_some_and(|r| cx.info.os_version.as_deref() != Some(r.version.as_str())) {
         return l.pick(texts::update::NEW_VERSION);
     }
     fmt::update_value(l, &s.update)
@@ -3155,7 +3155,7 @@ fn online(c: &mut Canvas, cx: &Ctx, y: f32, out: &mut Vec<Hit>) -> f32 {
     let (t, f, s, i, l) = (cx.t, cx.f, cx.state, cx.info, cx.state.lang);
     let release = match &s.check {
         Check::Asking => return widgets::list(c, t, f, y, &[Row::new(l.pick(texts::update::CHECKING)).trail(Trail::None)]).bottom,
-        Check::Answered(Some(r)) => r,
+        Check::Answered(Some(r)) => s.selected_release().unwrap_or(r),
         other => {
             let mut row = Row::new(l.pick(texts::update::CHECK));
             if !s.online() {
@@ -3170,14 +3170,75 @@ fn online(c: &mut Canvas, cx: &Ctx, y: f32, out: &mut Vec<Hit>) -> f32 {
             };
         }
     };
+    let mut y = y;
+    if !s.update_catalog.is_empty() {
+        let latest = l.among("最新", "最新", "Latest");
+        let rows: Vec<Row> = s.update_catalog.iter().enumerate().map(|(index, r)| {
+            let mut row = Row::new(&r.version).trail(Trail::Check(index == s.update_pick));
+            if r.oplus.as_ref().is_some_and(|source| source.is_latest) {
+                row = row.subtitle(latest);
+            }
+            row
+        }).collect();
+        let choices = widgets::list(c, t, f, y, &rows);
+        if !s.downloading() {
+            let actions: Vec<_> = (0..rows.len()).map(Action::PickUpdate).collect();
+            out.extend(hits(&choices.rows, &actions));
+        }
+        y = choices.bottom + t.m.card_gap;
+    }
     let newer = i.os_version.as_deref() != Some(release.version.as_str());
-    let title = if newer { texts::update::new_version_named(l, &release.version) } else { l.pick(texts::update::UP_TO_DATE).to_string() };
+    // An OPlus catalog also lists older builds. A different version does
+    // not imply that installing it is an upgrade.
+    let title = if release.oplus.is_some() {
+        format!("{} {}", l.among("已选版本", "已選版本", "Selected version"), release.version)
+    } else if newer {
+        texts::update::new_version_named(l, &release.version)
+    } else {
+        l.pick(texts::update::UP_TO_DATE).to_string()
+    };
     let size = match release.length {
         Some(length) => fmt::file_size(length),
+        None if release.size.is_empty() => l.among("大小未知", "大小未知", "Size unknown").into(),
         None => fmt::package_size(&release.size),
     };
     let package = texts::update::full_package(l, size);
     let mut y = widgets::list(c, t, f, y, &[Row::new(&title).icon(GREEN, Icon::Layers).subtitle(&package).trail(Trail::None)]).bottom;
+    if !s.update_catalog.is_empty() && !s.downloading() {
+        let check = widgets::list(c, t, f, y + t.m.card_gap, &[Row::new(l.pick(texts::update::CHECK))]);
+        out.extend(hits(&check.rows, &[Action::CheckUpdate]));
+        y = check.bottom;
+    }
+    if !release.downloadable() {
+        return widgets::footnote(c, t, f, y, l.among(
+            "该版本缺少可信的完整包校验值，暂不能在线下载。",
+            "此版本缺少可信的完整檔驗證值，暫時無法線上下載。",
+            "This version has no verified full-package checksum and cannot be downloaded yet.",
+        ));
+    }
+    if let Some(source) = &release.oplus {
+        let mut details = String::new();
+        details.push_str(&format!("{}: {}\n", l.among("OTA 版本", "OTA 版本", "OTA version"), source.ota_version));
+        if let Some(v) = &source.build_timestamp {
+            details.push_str(&format!("{}: {}\n", l.among("构建时间", "建置時間", "Built"), v));
+        }
+        if let Some(v) = &source.security_patch {
+            details.push_str(&format!("{}: {}\n", l.among("安全补丁", "安全性修補", "Security patch"), v));
+        }
+        y = widgets::paragraph(c, t, f, y, details.trim_end());
+        if let Some(changelog) = &source.changelog {
+            let excerpt = changelog_excerpt(changelog, 1600);
+            let log = format!("{}\n{}", l.among("更新日志（节选）", "更新日誌（節選）", "Changelog (excerpt)"), excerpt);
+            y = widgets::paragraph(c, t, f, y, &log);
+        } else if let Some(url) = &source.changelog_url {
+            y = widgets::footnote(c, t, f, y, url);
+        }
+        y = widgets::footnote(c, t, f, y, l.among(
+            "安装时会检查机型和签名。构建日期或安全补丁较早时会提示降级风险，原厂更新程序仍可能拒绝安装。",
+            "安裝時會檢查機型和簽章。建置日期或安全性修補程式較早時會提示降級風險，原廠更新程式仍可能拒絕安裝。",
+            "Installation checks the model and signature. An older build or security patch triggers a warning. The stock updater may still refuse it.",
+        ));
+    }
     match (&s.download, s.have) {
         (Some(job), _) if job.outcome.is_none() => {
             let (heading, detail, share) = match job.progress {
@@ -3226,6 +3287,16 @@ fn online(c: &mut Canvas, cx: &Ctx, y: f32, out: &mut Vec<Hit>) -> f32 {
     let saved = texts::update::saved_in(l, DOWNLOADS);
     let points = [l.pick(texts::update::KEEPS_DATA), saved.as_str(), l.pick(texts::update::RESUMABLE), l.pick(texts::update::OPTIMIZES)];
     widgets::notes(c, t, f, y + t.m.card_gap, l.pick(texts::common::NOTES), &points)
+}
+
+/// A readable prefix of the changelog, cut at a character boundary.
+fn changelog_excerpt(text: &str, limit: usize) -> String {
+    let mut out = String::new();
+    for (i, ch) in text.chars().enumerate() {
+        if i >= limit { out.push('…'); break; }
+        out.push(ch);
+    }
+    out
 }
 
 /// What a progress card says of a download, and the share of it done:

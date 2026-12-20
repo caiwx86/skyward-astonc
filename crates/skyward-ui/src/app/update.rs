@@ -57,6 +57,8 @@ impl App {
     /// What the update server answered, and what internal storage holds of
     /// the full package of the newest system it told of.
     pub fn update_checked(&mut self, answer: Result<Option<Release>, Unanswered>, have: Have) {
+        self.state.update_catalog.clear();
+        self.state.update_pick = 0;
         self.state.check = match answer {
             Ok(newest) => Check::Answered(newest),
             Err(why) => Check::Failed(why),
@@ -64,6 +66,21 @@ impl App {
         self.state.have = have;
         if matches!(self.screen(), Screen::Advanced | Screen::Update) {
             self.refresh();
+        }
+    }
+
+    /// What a provider that lists several releases answered; the first is selected.
+    pub fn catalog_checked(&mut self, answer: Result<Vec<Release>, Unanswered>, have: Have) {
+        match answer {
+            Ok(releases) => {
+                self.update_checked(Ok(releases.first().cloned()), have);
+                if releases.first().is_some_and(|r| r.oplus.is_some()) {
+                    self.state.update_catalog = releases;
+                }
+                self.state.download = None;
+                self.refresh();
+            }
+            Err(why) => self.update_checked(Err(why), Have::Nothing),
         }
     }
 
@@ -110,6 +127,7 @@ mod tests {
 
     fn newest() -> Release {
         Release {
+            oplus: None,
             version: "OS3.0.310.0.WMACNXM".into(),
             name: "ishtar-ota_full-OS3.0.310.0.WMACNXM-user-16.0-0123456789.zip".into(),
             urls: vec!["https://ultimateota.d.miui.com/OS3.0.310.0.WMACNXM/ishtar-ota_full.zip".into()],

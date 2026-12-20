@@ -22,7 +22,7 @@ use crate::wlan;
 use anyhow::{anyhow, ensure, Context, Result};
 use skyward_block::fsck::Fixed;
 use skyward_block::{fstab, mount, probe};
-use skyward_config::{DeviceConfig, Service};
+use skyward_config::{DeviceConfig, Service, UpdateProvider};
 use skyward_crypto::data::{Closed, Opened};
 use skyward_crypto::refused::Refused;
 use skyward_install::asked::{self, Needs};
@@ -2883,10 +2883,10 @@ impl Pages<'_> {
         for ev in told {
             let updates::Event::Checked(answer) = ev else { unreachable!("asking the server downloads nothing") };
             let have = match &answer {
-                Ok(Some(release)) => have(&self.app, release),
+                Ok(releases) => releases.first().map(|release| have(&self.app, release)).unwrap_or(Have::Nothing),
                 _ => Have::Nothing,
             };
-            self.app.update_checked(answer, have);
+            self.app.catalog_checked(answer, have);
             checked = true;
         }
         if checked {
@@ -2899,7 +2899,7 @@ impl Pages<'_> {
                 updates::Event::Progress(progress, rate) => self.app.download_progress(progress, rate),
                 updates::Event::Waiting(waiting) => self.app.download_waiting(waiting),
                 updates::Event::Ended(end) => {
-                    let release = self.app.state.newest().context("a download is of the newest system")?.clone();
+                    let release = self.app.state.selected_release().context("a download is of a selected system")?.clone();
                     let end = match end {
                         updates::End::Downloaded => DownloadEnd::Downloaded,
                         updates::End::Stopped => DownloadEnd::Stopped,
@@ -3422,6 +3422,11 @@ impl Pages<'_> {
             }
             Effect::LeaveWlan => wlan_worker(&self.wlan)?.send(wlan::Command::Leave),
             Effect::CheckUpdate => self.check_update()?,
+            Effect::ReadDownload(release) => {
+                let have = have(&self.app, &release);
+                self.app.state.have = have;
+                self.app.refresh();
+            }
             Effect::Download(release) => self.download(release, now)?,
             Effect::StopDownload => self.downloader.as_ref().context("there is no download to stop")?.stop(),
             Effect::CheckSkyward => {
@@ -3880,14 +3885,19 @@ impl Pages<'_> {
     /// system is called is the page's to report when it cannot be read.
     fn check_update(&mut self) -> Result<()> {
         ensure!(self.checker.is_none(), "the update server is being asked already");
-        let server = self.cfg.update.as_ref().context("the phone's update server is not known")?.server.clone();
+        let update = self.cfg.update.as_ref().context("the phone's update server is not known")?.clone();
         let probe = self.cfg.wlan.as_ref().context("the phone's WLAN is not brought up")?.probe.clone();
-        match installed(self.cfg, &self.info) {
-            Ok(installed) => {
-                self.checker = Some(updates::Worker::start(updates::Task::Check { server, probe, installed }, self.servers.clone())?)
-            }
-            Err(e) => self.app.update_checked(Err(Unanswered::Failed(format!("{e:#}"))), Have::Nothing),
-        }
+        let installed = match update.provider {
+            UpdateProvider::Oplus => None,
+            UpdateProvider::Xiaomi => match installed(self.cfg, &self.info) {
+                Ok(installed) => Some(installed),
+                Err(e) => {
+                    self.app.update_checked(Err(Unanswered::Failed(format!("{e:#}"))), Have::Nothing);
+                    return Ok(());
+                }
+            },
+        };
+        self.checker = Some(updates::Worker::start(updates::Task::Check { update, probe, installed }, self.servers.clone())?);
         Ok(())
     }
 
@@ -3971,19 +3981,23 @@ impl Pages<'_> {
     /// Download `release`'s full package into internal storage.
     fn download(&mut self, release: Release, now: u64) -> Result<()> {
         ensure!(self.downloader.is_none(), "the full package is being downloaded already");
-        let server = self.cfg.update.as_ref().context("the phone's update server is not known")?.server.clone();
+        ensure!(release.downloadable(), "the update catalog entry has no valid MD5 checksum");
+        let update = self.cfg.update.as_ref().context("the phone's update server is not known")?.clone();
         let probe = self.cfg.wlan.as_ref().context("the phone's WLAN is not brought up")?.probe.clone();
         let path = downloaded(&release);
-        match installed(self.cfg, &self.info) {
-            Ok(installed) => {
-                let task = updates::Task::Download { server, probe, installed, release, path };
-                self.downloader = Some(updates::Worker::start(task, self.servers.clone())?);
-            }
-            Err(e) => {
-                let have = have(&self.app, &release);
-                self.app.download_ended(DownloadEnd::Failed(Failure::Other(format!("{e:#}"))), have, now);
-            }
-        }
+        let installed = match update.provider {
+            UpdateProvider::Oplus => None,
+            UpdateProvider::Xiaomi => match installed(self.cfg, &self.info) {
+                Ok(installed) => Some(installed),
+                Err(e) => {
+                    let have = have(&self.app, &release);
+                    self.app.download_ended(DownloadEnd::Failed(Failure::Other(format!("{e:#}"))), have, now);
+                    return Ok(());
+                }
+            },
+        };
+        let task = updates::Task::Download { update, probe, installed, release, path };
+        self.downloader = Some(updates::Worker::start(task, self.servers.clone())?);
         Ok(())
     }
 

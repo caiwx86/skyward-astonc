@@ -736,10 +736,22 @@ impl App {
                     return vec![Effect::CheckUpdate];
                 }
             }
+            Action::PickUpdate(index) => {
+                if !self.state.downloading()
+                    && matches!(self.state.check, Check::Answered(_))
+                    && let Some(release) = self.state.update_catalog.get(index).cloned()
+                {
+                    self.state.update_pick = index;
+                    self.state.download = None;
+                    self.state.have = Have::Nothing;
+                    self.refresh();
+                    return vec![Effect::ReadDownload(release)];
+                }
+            }
             // The package goes to internal storage, which the decrypt page
             // opens, over a network the WLAN page joins.
             Action::Download => {
-                let release = self.state.newest().expect("the download is offered for the newest system").clone();
+                let release = self.state.selected_release().expect("the download is offered for a chosen system").clone();
                 if !self.state.data.storage_open() {
                     self.open(Screen::Decrypt);
                     return self.arrive_at(Screen::Decrypt);
@@ -763,7 +775,8 @@ impl App {
                 }
             }
             Action::InstallDownloaded => {
-                let name = self.state.newest().expect("the package installed is the newest system's").name.clone();
+                let Some(release) = self.state.selected_release().filter(|r| r.downloadable()) else { return vec![] };
+                let name = release.name.clone();
                 let Have::Whole(size) = self.state.have else { unreachable!("only a whole package is offered to install") };
                 return self.install_file(Place::Storage, format!("{DOWNLOADS}/{name}"), size, now);
             }

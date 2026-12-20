@@ -59,6 +59,15 @@ paths = ["/dev/nq-nci"]
 [recovery]
 supervisor = "phoenix_recovery"
 
+# Online system updates: the One Plus ColorOS catalog mirror. Releases are
+# newest first; downloading resolves the signed OPlus CDN link from the
+# catalog identity and re-resolves it when it expires.
+[update]
+provider = "oplus"
+server = "https://ota.rkbkosp.cn/api/ota.php"
+model = "PJE110"
+region = "CN"
+
 # The programs the secure world runs for the secure element's service are in
 # the modem partition, which the phone shows at /vendor/firmware_mnt and its
 # own recovery leaves unmounted. The WLAN's own firmware is carried in the

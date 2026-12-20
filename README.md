@@ -58,6 +58,7 @@ features and adds the Ace 3 port and the features below.
   connect-at-startup, and a kept screen lock across restarts.
 - **Wireless tools**: FTP, a multilingual HTTP file manager with log export,
   wireless ADB, and package download from a URL, bound to the Wi-Fi address.
+- **ColorOS online updates**: the built-in updater reads the OnePlus/ColorOS catalog mirror, resolves signed download links, refreshes them when they expire, verifies MD5 and offers the full OTA package to install. The update page lists every catalog release with build time, security patch, size and a changelog excerpt so the target can be chosen.
 - **Build and releases**: images build from the Ace 3 stock recovery and are
   published and updated through this fork's own release channel.
 

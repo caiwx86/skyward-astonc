@@ -2462,6 +2462,7 @@ fn router_link() -> Link {
 /// one.
 fn newest() -> Release {
     Release {
+        oplus: None,
         version: "OS4.0.6.0.XPACNXM".into(),
         name: "nezha-ota_full-OS4.0.6.0.XPACNXM-user-17.0-3f2a9c81d4.zip".into(),
         urls: vec!["https://ultimateota.d.miui.com/OS4.0.6.0.XPACNXM/nezha-ota_full-OS4.0.6.0.XPACNXM-user-17.0-3f2a9c81d4.zip".into()],

@@ -98,6 +98,8 @@ pub fn open(answer: &str) -> Result<String> {
 /// The newest system, and where its full package is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Release {
+    /// The original catalog identity, retained while CDN addresses expire.
+    pub oplus: Option<Box<crate::oplus::Source>>,
     pub version: String,
     /// The package's own name.
     pub name: String,
@@ -111,6 +113,13 @@ pub struct Release {
     /// How many bytes it is, as where it is downloaded from says; none
     /// until that is asked.
     pub length: Option<u64>,
+}
+
+impl Release {
+    /// Whether the release has all the checks the download needs; OPlus catalog entries without a valid MD5 are shown but not offered.
+    pub fn downloadable(&self) -> bool {
+        self.oplus.is_none() || crate::oplus::valid_md5(&self.md5)
+    }
 }
 
 /// Why the server gave no answer.
@@ -170,7 +179,7 @@ pub fn release(answer: &str) -> Result<Option<Release>> {
     if urls.is_empty() {
         bail!("the update server says of no place to download {name}");
     }
-    Ok(Some(Release { version: rom.version, name, urls, md5: rom.md5.to_lowercase(), size: rom.filesize, length: None }))
+    Ok(Some(Release { oplus: None, version: rom.version, name, urls, md5: rom.md5.to_lowercase(), size: rom.filesize, length: None }))
 }
 
 /// How many bytes the package at `url` is, as its server says.
