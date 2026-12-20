@@ -488,7 +488,8 @@ fn install<S>(ctx: &mut Context, mount: &Mount<S>, size: u64, file_name: Option<
         }))),
         Package::Image(image) => flash_image(ctx, &image, file_name),
         Package::Script => run_script(ctx, size),
-        Package::System(contents) => install_system(ctx, &contents),
+        // The second-system feature is removed from this fork.
+        Package::System(_) => Ok(Done::Decided(Outcome::Refused(Refusal::Unknown))),
         Package::Unknown => Ok(Done::Decided(Outcome::Refused(Refusal::Unknown))),
     }
 }
@@ -497,60 +498,8 @@ fn install<S>(ctx: &mut Context, mount: &Mount<S>, size: u64, file_name: Option<
 /// user has picked how much room its root takes: its root goes into the
 /// data partition, which has to be open, and nothing of the installed
 /// system is written.
-fn install_system(ctx: &Context, contents: &skyward_systems::package::Contents) -> Result<Done> {
-    let refused = |r| Ok(Done::Decided(Outcome::Refused(r)));
-    if matches!(ctx.origin, Origin::Asked { .. }) {
-        return refused(Refusal::SystemAsked);
-    }
-    if let Some(refusal) = short_of_charge(ctx.origin)? {
-        return refused(refusal);
-    }
-    let state = skyward_vab::snapshot_state()?;
-    if state != SnapshotState::None {
-        return refused(Refusal::Pending(state));
-    }
-    if !skyward_block::mount::is_mount_point(Path::new(DATA))? {
-        return refused(Refusal::DataClosed);
-    }
-    if let Some(other) = skyward_systems::install::state()?.system {
-        return refused(Refusal::SystemInstalled(other.name));
-    }
-    let slot = skyward_vab::current_slot()?.context("not an A/B phone")?;
-    let room = skyward_systems::install::room_now(slot)?;
-    let sizes = skyward_systems::install::sizes(contents.least(), room);
-    if sizes.is_empty() {
-        return refused(Refusal::NoRoom { least: contents.least(), room });
-    }
-    // The screen may have left the page before it heard the package came.
-    if ctx.shared.cancelled() {
-        return Ok(Done::Decided(Outcome::Cancelled));
-    }
-    let name = contents.manifest.name.clone();
-    ctx.send(Event::System { name: name.clone(), version: contents.manifest.version.clone(), sizes: sizes.clone() });
-    let size = match ctx.commands.recv() {
-        Ok(Command::InstallSystem { size }) => size,
-        Ok(Command::Cancel) | Err(_) => return Ok(Done::Decided(Outcome::Cancelled)),
-        Ok(other) => bail!("a system waiting for its size was told {other:?}"),
-    };
-    ensure!(sizes.contains(&size), "{size} bytes is not among the sizes offered, {sizes:?}");
-    let program = Path::new("/").join(skyward_config::ramdisk::SYSTEM_INIT);
-    let program = fs::read(&program).with_context(|| format!("read {}", program.display()))?;
-    let mut zip = zip::ZipArchive::new(BufReader::with_capacity(1 << 20, File::open(fuse::PACKAGE).context("open the package")?)).context("read the package")?;
-    let mut told: Option<Instant> = None;
-    skyward_systems::install::install(&mut zip, contents, size, &program, slot, &mut |step| {
-        let stage = match step {
-            skyward_systems::install::Step::Allocating { done, total } => Stage::Allocating { done, total },
-            skyward_systems::install::Step::Writing { done, total } => Stage::Root { done, total },
-            skyward_systems::install::Step::Finishing => Stage::Storing,
-        };
-        let last = matches!(stage, Stage::Storing) || matches!(stage, Stage::Allocating { done, total } | Stage::Root { done, total } if done == total);
-        if last || told.is_none_or(|t| t.elapsed() >= PROGRESS_EVERY) {
-            ctx.send(Event::Progress(stage));
-            told = Some(Instant::now());
-        }
-    })?;
-    let _ = kmsg(&format!("install: {name} installed beside the installed system, with {size} bytes for its root"));
-    Ok(Done::Decided(Outcome::SystemInstalled { name }))
+fn install_system(_ctx: &Context, _contents: &skyward_systems::package::Contents) -> Result<Done> {
+    Ok(Done::Decided(Outcome::Refused(Refusal::Unknown)))
 }
 
 /// Whether the install waits for the user to agree before it writes. A

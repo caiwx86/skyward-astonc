@@ -1708,7 +1708,8 @@ impl<'a> Pages<'a> {
             && [skyward_config::ramdisk::KSU_INIT, skyward_config::ramdisk::KSU_DAEMON, skyward_config::ramdisk::KSU_MANAGER]
                 .iter()
                 .all(|path| ksu(path).is_file());
-        app.state.dual_boot = app.state.recovery_partitions && both("boot")? && both("init_boot")?;
+        // Dual-boot support is removed from this fork: never offer or seed a second system.
+        app.state.dual_boot = false;
         // The KernelSU patcher, when the resources are there. Patches run on
         // a thread of their own, so reading and writing init_boot never
         // holds the pages.

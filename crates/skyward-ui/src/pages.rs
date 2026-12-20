@@ -986,6 +986,10 @@ pub fn install(cx: &Ctx) -> Frame {
     let sideload = l.pick(texts::install::SIDELOAD);
     rows.push(Row::new(install_title(l, Source::Computer)).icon(GREEN, Icon::Usb).subtitle(sideload));
     sources.push(Action::Sideload);
+    // Right under the computer install is the phone's own online update,
+    // which opens the System Update page and installs the OTA ROM from there.
+    rows.push(Row::new(l.pick(texts::page::UPDATE)).icon(GREEN, Icon::Layers).subtitle(l.pick(texts::update::ONLINE)));
+    sources.push(Action::Open(Screen::Update));
     let methods = widgets::list(&mut c, t, f, y, &rows);
     let start = methods.rows.len() - sources.len();
     let mut out = hits(&methods.rows[start..], &sources);
