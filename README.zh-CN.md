@@ -34,6 +34,15 @@
 
 上游 Skyward 已经提供了完整的 recovery。本分支保留这些功能，并加上一加 Ace 3 的移植和本分支自己的功能。
 
+### 本分支概要
+
+- **一加 Ace 3 硬件适配**（`astonc`，PJE110）：屏幕、触摸、振动、NFC／安全元件、WLAN、电池／充电、温控和按分区区分的备份／清除；禁用 OPPO 的 `phoenix_recovery` 监督程序。
+- **解密与 KernelSU**：recovery 侧解密 `/data`，包括降级系统的 keyblob；按目标槽位 KMI 自动／手动打 KernelSU LKM 补丁，并显示 A/B 槽已安装和待安装版本。
+- **模块与多系统扩展**：Magisk／KernelSU／APatch root 模块管理，以及把 `rannki` 共享分区作为虚拟 SD 卡使用。
+- **界面增强**：任意页面下拉控制中心、记住 Wi‑Fi 网络并开机自动连接、保留锁屏密码跨重启使用。
+- **网络工具**：FTP、多语言 HTTP 文件管理和日志导出、无线 ADB、从 URL 下载安装包，仅绑定 WLAN 地址。
+- **构建与发布**：基于 Ace 3 原厂 recovery 打包镜像，并通过本分支自己的发布渠道发布和更新。
+
 ### 上游 Skyward 的功能
 
 这些功能来自 [Skyward](https://github.com/kirklin/skyward) 0.6.1，不是本移植特有的：

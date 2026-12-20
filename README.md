@@ -44,6 +44,23 @@ from there.
 Skyward upstream already provides a full recovery. This fork keeps those
 features and adds the Ace 3 port and the features below.
 
+### This fork in brief
+
+- **OnePlus Ace 3 hardware port** (`astonc`, PJE110): display, touch, haptics,
+  NFC/secure element, WLAN, battery/charging, thermal tuning and partition-aware
+  backup/wipe; OPPO's `phoenix_recovery` supervisor is disabled.
+- **Decryption and KernelSU**: recovery-side `/data` decryption including
+  downgraded keyblobs; automatic and manual KernelSU LKM patching matched to
+  each slot's KMI, showing installed and pending versions for both slots.
+- **Module and multi-system extras**: Magisk/KernelSU/APatch root module
+  management, and the `rannki` shared partition exposed as a virtual SD card.
+- **Recovery UX**: a pull-down control centre, remembered Wi-Fi networks with
+  connect-at-startup, and a kept screen lock across restarts.
+- **Wireless tools**: FTP, a multilingual HTTP file manager with log export,
+  wireless ADB, and package download from a URL, bound to the Wi-Fi address.
+- **Build and releases**: images build from the Ace 3 stock recovery and are
+  published and updated through this fork's own release channel.
+
 ### From upstream Skyward
 
 These come from [Skyward](https://github.com/kirklin/skyward) 0.6.1 and are not
