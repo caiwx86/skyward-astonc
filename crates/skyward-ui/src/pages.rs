@@ -1088,46 +1088,47 @@ pub fn kernelsu(cx: &Ctx) -> Frame {
     let y = widgets::footnote(&mut c, t, f, list.bottom, l.pick(texts::install::KERNELSU_SLOT_NOTE));
     // What each slot already carries beside what patching it would write:
     // the module in init_boot names the build, so the two can be compared
-    // without booting either system.
+    // without booting either system. Each value is a row of its own: the
+    // list draws a subtitle as one wrapped paragraph, so an embedded
+    // newline used to run 已安装 and 待安装 together instead of on two
+    // aligned lines.
     let y = widgets::section(&mut c, t, f, y, l.pick(texts::install::KERNELSU_VERSIONS));
     let names: Vec<String> = s
         .kernelsu_slots
         .iter()
         .map(|slot| texts::slot::named(l, slot.slot.letter()))
         .collect();
-    let subs: Vec<String> = s
+    let installed_values: Vec<String> = s
         .kernelsu_slots
         .iter()
-        .map(|slot| {
-            let installed = match &slot.installed {
-                Some(v) => kernelsu_version(v, slot.installed_kmi.as_deref()),
-                None => l.pick(texts::install::KERNELSU_NOT_PATCHED).to_string(),
-            };
-            let pending = match &slot.pending {
-                Some(v) => kernelsu_version(v, slot.pending_kmi.as_deref()),
-                None => l.pick(texts::install::KERNELSU_NO_MODULE).to_string(),
-            };
-            format!(
-                "{}: {}\n{}: {}",
-                l.pick(texts::install::KERNELSU_INSTALLED),
-                installed,
-                l.pick(texts::install::KERNELSU_PENDING),
-                pending
-            )
+        .map(|slot| match &slot.installed {
+            Some(v) => kernelsu_version(v, slot.installed_kmi.as_deref()),
+            None => l.pick(texts::install::KERNELSU_NOT_PATCHED).to_string(),
+        })
+        .collect();
+    let pending_values: Vec<String> = s
+        .kernelsu_slots
+        .iter()
+        .map(|slot| match &slot.pending {
+            Some(v) => kernelsu_version(v, slot.pending_kmi.as_deref()),
+            None => l.pick(texts::install::KERNELSU_NO_MODULE).to_string(),
         })
         .collect();
     let statuses: Vec<&'static str> = s.kernelsu_slots.iter().map(|slot| kernelsu_status(l, slot.status)).collect();
-    let version_rows: Vec<Row> = (0..s.kernelsu_slots.len())
-        .map(|k| {
-            let mut row = Row::new(&names[k]).subtitle(&subs[k]).trail(Trail::Text(statuses[k]));
-            match s.kernelsu_slots[k].status {
-                KernelSuStatus::Update => row = row.tint(t.pal.accent),
-                KernelSuStatus::Unreadable => row = row.tint(t.pal.danger),
-                _ => {}
-            }
-            row
-        })
-        .collect();
+    let installed_label = format!("  {}", l.pick(texts::install::KERNELSU_INSTALLED));
+    let pending_label = format!("  {}", l.pick(texts::install::KERNELSU_PENDING));
+    let mut version_rows: Vec<Row> = Vec::new();
+    for k in 0..s.kernelsu_slots.len() {
+        let mut head = Row::new(&names[k]).trail(Trail::Text(statuses[k]));
+        match s.kernelsu_slots[k].status {
+            KernelSuStatus::Update => head = head.tint(t.pal.accent),
+            KernelSuStatus::Unreadable => head = head.tint(t.pal.danger),
+            _ => {}
+        }
+        version_rows.push(head);
+        version_rows.push(Row::new(&installed_label).trail(Trail::Text(&installed_values[k])));
+        version_rows.push(Row::new(&pending_label).trail(Trail::Text(&pending_values[k])));
+    }
     let versions = widgets::list(&mut c, t, f, y, &version_rows);
     let y = widgets::footnote(&mut c, t, f, versions.bottom, l.pick(texts::install::KERNELSU_VERSION_NOTE));
     let y = widgets::section(&mut c, t, f, y, l.pick(texts::install::KERNELSU_KMIS));

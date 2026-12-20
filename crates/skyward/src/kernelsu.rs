@@ -204,16 +204,27 @@ fn inspect(by_name: &Path, resources: &Resources, picked: Option<&str>) -> [Kern
         }
 
         if row.status != KernelSuStatus::Unreadable {
-            row.status = match (&row.installed, &row.pending) {
-                (_, None) => KernelSuStatus::NoModule,
-                (None, Some(_)) => KernelSuStatus::NotPatched,
-                (Some(have), Some(will)) if have == will && row.installed_kmi == row.pending_kmi => KernelSuStatus::UpToDate,
-                (Some(have), Some(will)) if have == will => KernelSuStatus::Different,
-                (Some(_), Some(_)) => KernelSuStatus::Update,
-            };
+            row.status = version_status(&row);
         }
     }
     rows
+}
+
+/// How a slot's installed KernelSU compares with what this recovery would
+/// write. Same version is up to date when the two KMI either match or one
+/// cannot be read; an unread boot kernel banner must not turn the same
+/// version into "版本不同". Different only when both KMIs are known and
+/// really differ.
+fn version_status(row: &KernelSuSlot) -> KernelSuStatus {
+    match (&row.installed, &row.pending) {
+        (_, None) => KernelSuStatus::NoModule,
+        (None, Some(_)) => KernelSuStatus::NotPatched,
+        (Some(have), Some(will)) if have == will => match (&row.installed_kmi, &row.pending_kmi) {
+            (Some(have), Some(will)) if have != will => KernelSuStatus::Different,
+            _ => KernelSuStatus::UpToDate,
+        },
+        (Some(_), Some(_)) => KernelSuStatus::Update,
+    }
 }
 
 /// The KMIs the slot's boot kernel and the recovery's own kernel name, in
@@ -236,4 +247,32 @@ fn detect_kmis(by_name: &Path, slot: skyward_vab::Slot) -> Vec<String> {
         found.push(kmi);
     }
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(installed: Option<&str>, installed_kmi: Option<&str>, pending: Option<&str>, pending_kmi: Option<&str>) -> KernelSuSlot {
+        KernelSuSlot {
+            slot: skyward_vab::Slot::A,
+            installed: installed.map(str::to_string),
+            installed_kmi: installed_kmi.map(str::to_string),
+            pending: pending.map(str::to_string),
+            pending_kmi: pending_kmi.map(str::to_string),
+            status: KernelSuStatus::Reading,
+        }
+    }
+
+    #[test]
+    fn the_same_version_is_not_different_when_its_kmi_cannot_be_read() {
+        let same = row(Some("v4.1.0@BakaSU"), None, Some("v4.1.0@BakaSU"), Some("android13-5.15"));
+        assert_eq!(version_status(&same), KernelSuStatus::UpToDate);
+        let other = row(Some("v4.1.0@BakaSU"), Some("android12-5.10"), Some("v4.1.0@BakaSU"), Some("android13-5.15"));
+        assert_eq!(version_status(&other), KernelSuStatus::Different, "known, different KMIs are still different");
+        let unknown = row(Some("v4.1.0@BakaSU"), None, Some("v4.1.0@BakaSU"), None);
+        assert_eq!(version_status(&unknown), KernelSuStatus::UpToDate);
+        let newer = row(Some("v4.1.0@BakaSU"), None, Some("v4.2.0@BakaSU"), Some("android13-5.15"));
+        assert_eq!(version_status(&newer), KernelSuStatus::Update);
+    }
 }

@@ -2473,6 +2473,17 @@ impl Pages<'_> {
                         applied.partition.display(), applied.kmi, applied.was_patched, applied.manager.display()
                     ))?;
                     self.app.report(skyward_ui::fmt::kernelsu_done(lang), now);
+                    // Show the patched slot's new version at once instead of
+                    // leaving the old installed row until the read comes in.
+                    if let Some(slot) = applied
+                        .partition
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .and_then(|name| name.strip_prefix("init_boot"))
+                        .and_then(skyward_vab::Slot::from_suffix)
+                    {
+                        self.app.kernelsu_patched(slot);
+                    }
                     patched = true;
                 }
                 kernelsu::Event::Failed(why) => {
