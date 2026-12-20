@@ -159,10 +159,10 @@ pub fn version(bytes: &[u8]) -> Option<String> {
 /// What KernelSU a slot's `init_boot` has, and which system that slot
 /// starts. A slot that is not patched answers with no version; a block
 /// device that cannot be read is an error for the caller to say so.
-pub fn installed(by_name: &Path, slot: char) -> Result<Installed> {
+pub fn installed(by_name: &Path, slot: &str) -> Result<Installed> {
     let suffix = match slot {
-        'A' => "_a",
-        'B' => "_b",
+        "A" => "_a",
+        "B" => "_b",
         other => bail!("no such slot: {other}"),
     };
     let init = by_name.join(format!("{INIT_BOOT}{suffix}"));
@@ -415,9 +415,9 @@ mod tests {
         fs::write(by_name.join("boot_a"), boot_image(b"Linux version 5.15.197-android13-8-o-1 (a@b)")).unwrap();
         fs::write(by_name.join("boot_b"), boot_image(b"Linux version 6.6.30-android15-4-gabcdef (a@b)")).unwrap();
         assert_eq!(
-            installed(by_name, 'A').unwrap(),
+            installed(by_name, "A").unwrap(),
             Installed { version: Some("v4.1.0-07ca95c7@BakaSU".into()), kmi: Some("android13-5.15".into()) }
         );
-        assert_eq!(installed(by_name, 'B').unwrap(), Installed { version: None, kmi: Some("android15-6.6".into()) });
+        assert_eq!(installed(by_name, "B").unwrap(), Installed { version: None, kmi: Some("android15-6.6".into()) });
     }
 }

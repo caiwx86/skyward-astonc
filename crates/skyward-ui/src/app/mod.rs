@@ -81,7 +81,6 @@ pub use entry::*;
 pub use filesystem::*;
 pub use frame::*;
 pub use install::*;
-pub use kernelsu::*;
 pub use manager::*;
 pub use modules::*;
 pub use mount::*;
