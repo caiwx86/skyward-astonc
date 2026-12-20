@@ -17,3 +17,4 @@
 /skyward/wlan/modules/qcom_va_minidump.ko:
 /skyward/wlan/modules/cfg80211.ko:
 /skyward/wlan/modules/qca_cld3_kiwi_v2.ko: /skyward/wlan/modules/cnss2.ko /skyward/wlan/modules/wlan_firmware_service.ko /skyward/wlan/modules/cnss_plat_ipc_qmi_svc.ko /skyward/wlan/modules/cnss_prealloc.ko /skyward/wlan/modules/cnss_utils.ko /skyward/wlan/modules/smcinvoke_dlkm.ko /skyward/wlan/modules/qseecom_proxy.ko /skyward/wlan/modules/qcom_ramdump.ko /skyward/wlan/modules/qcom_va_minidump.ko /skyward/wlan/modules/cnss_nl.ko /skyward/wlan/modules/cfg80211.ko /skyward/wlan/modules/qmi_helpers.ko /skyward/wlan/modules/mhi.ko /skyward/wlan/modules/pci-msm-drv.ko /skyward/wlan/modules/rproc_qcom_common.ko /skyward/wlan/modules/qcom_smd.ko /skyward/wlan/modules/qcom_glink_smem.ko /skyward/wlan/modules/qcom_glink.ko
+/skyward/wlan/modules/nxp-nci.ko:
