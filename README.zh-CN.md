@@ -83,7 +83,7 @@
 | 部件 | 移植内容 |
 | --- | --- |
 | 屏幕 | 使用 OPPO 的 `oplus,dsi-bl-normal-max-level` 读取面板的正常最高亮度，设备配置中描述了 1264 × 2780 面板和圆角。 |
-| 触摸 | 通过 OPPO 的 HBP 触摸驱动（`synaptics,tcm-spi-hbp`）加载 `synaptics_tcm2`，驱动 Synaptics S3910；不需要原厂的触摸守护进程。 |
+| 触摸 | 从 recovery 的 ramdisk 加载 `synaptics_tcm2` 及其完整依赖闭包，驱动 Synaptics S3910 的 OPPO HBP 触摸驱动（`synaptics,tcm-spi-hbp`）；触摸模块不再从其他分区加载，也不需要原厂的触摸守护进程。 |
 | 振动 | 从 `vendor_dlkm` 加载 `qcom-hv-haptics`；校准运行前，从设备树读取马达周期（5882 µs）。 |
 | WLAN | 启动 ADSP 和 modem（DMS 服务提供 WLAN MAC），加载 cnss2 栈与 `qca_cld3_kiwi_v2`，从 persist 读取 `wlan/WCNSS_qcom_cfg.ini`，启动时自动连接记住的网络。 |
 | NFC / 安全元件 | 加载 `nxp-nci`，把 `/dev/nq-nci` 以 0660 交给 `nfc:nfc`，让安全元件服务能够注册。 |

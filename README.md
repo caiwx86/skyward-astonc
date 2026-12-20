@@ -102,7 +102,7 @@ These are the changes this fork adds on top of upstream 0.6.1 (`fdabdfe`):
 | Part | What this port does |
 | --- | --- |
 | Display | Sets the panel's normal maximum brightness from OPPO's `oplus,dsi-bl-normal-max-level` property, with the 1264 × 2780 panel and its rounded corners described in the device config. |
-| Touch | Loads `synaptics_tcm2` for the Synaptics S3910 behind OPPO's HBP touch driver (`synaptics,tcm-spi-hbp`); the vendor's touch daemon is not needed. |
+| Touch | Loads `synaptics_tcm2` and its whole dependency closure from the recovery ramdisk for the Synaptics S3910 behind OPPO's HBP touch driver (`synaptics,tcm-spi-hbp`); no touch module is loaded from another partition, and the vendor's touch daemon is not needed. |
 | Haptics | Loads `qcom-hv-haptics` from `vendor_dlkm` and reads the motor's period (5882 µs) from the device tree until calibration runs. |
 | Wi-Fi | Carries its own `wpa_supplicant`, libraries, the cnss2 stack's `.ko` modules with their `modules.dep`, and every firmware file the WLAN and the display ask for in the recovery ramdisk; rewrites the ramdisk's ueventd firmware folders and puts that firmware in `/etc/firmware`, the loader's first folder, so no WLAN data comes from `vendor`, `odm` or `persist`. Starts the ADSP and the modem (whose DMS service gives the WLAN MAC) and joins the remembered network at startup. |
 | NFC / secure element | Loads `nxp-nci` and gives `/dev/nq-nci` to `nfc:nfc` with mode 0660, so the secure element service can register. |

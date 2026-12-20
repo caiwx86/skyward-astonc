@@ -1292,4 +1292,30 @@ mod tests {
         let nezha = DeviceConfig::parse(include_str!("../../../devices/nezha.toml")).unwrap();
         assert!(nezha.services[0].uses(Path::new("/vendor")), "its shell and its libraries are the vendor partition's");
     }
+    #[test]
+    fn astonc_carries_the_touch_modules_whole_dependency_closure() {
+        use std::collections::{BTreeMap, BTreeSet};
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resources/wlan/astonc/modules");
+        let text = std::fs::read_to_string(dir.join("modules.dep")).unwrap();
+        let deps: BTreeMap<String, Vec<String>> = text
+            .lines()
+            .filter_map(|line| line.split_once(':'))
+            .map(|(name, list)| (
+                Path::new(name).file_name().unwrap().to_string_lossy().into_owned(),
+                list.split_whitespace().map(|d| Path::new(d).file_name().unwrap().to_string_lossy().into_owned()).collect(),
+            ))
+            .collect();
+        let mut seen = BTreeSet::new();
+        let mut stack = vec!["synaptics_tcm2.ko".to_string()];
+        while let Some(name) = stack.pop() {
+            if !seen.insert(name.clone()) { continue; }
+            let children = deps.get(&name).unwrap_or_else(|| panic!("touch module {name} has no modules.dep entry"));
+            stack.extend(children.iter().cloned());
+        }
+        assert!(seen.len() >= 13, "the touch driver closure has its dependencies");
+        for name in &seen {
+            assert!(dir.join(name).is_file(), "touch closure is missing {name}");
+        }
+    }
+
 }

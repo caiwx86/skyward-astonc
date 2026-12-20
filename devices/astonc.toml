@@ -21,14 +21,15 @@ diagonal = 6.78
 corner_radius = 156
 
 [modules]
-# The WLAN driver and every module it depends on are carried in the
-# recovery's own ramdisk (resources/wlan/astonc/modules), with a
-# modules.dep of their own, so the driver no longer reads vendor_dlkm.
-# The NFC driver nxp-nci, the only module the recovery used to take from
+# The WLAN driver, the touchscreen's synaptics_tcm2 and every module
+# they depend on are carried in the recovery's own ramdisk
+# (resources/wlan/astonc/modules), with a modules.dep of their own, so
+# neither driver reads vendor_dlkm or vendor_boot for its modules.  The
+# NFC driver nxp-nci, the only module the recovery used to take from
 # vendor_dlkm, is carried there beside them too.  The recovered boot's
-# /lib/modules (vendor_boot) is the only other source the loaded modules
-# need; vendor_dlkm, vendor and system_dlkm are deliberately not sources
-# any more: nothing is loaded from those partitions.
+# /lib/modules (vendor_boot) remains a source only for the haptic motor's
+# remaining dependencies; vendor_dlkm, vendor and system_dlkm are
+# deliberately not sources any more.
 sources = ["skyward_wlan", "vendor_boot"]
 
 # The touchscreen is Synaptics' S3910 over SPI, bound to OPPO's HBP driver
