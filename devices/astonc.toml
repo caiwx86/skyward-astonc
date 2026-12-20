@@ -25,12 +25,11 @@ corner_radius = 156
 # recovery's own ramdisk (resources/wlan/astonc/modules), with a
 # modules.dep of their own, so the driver no longer reads vendor_dlkm.
 # The NFC driver nxp-nci, the only module the recovery used to take from
-# vendor_dlkm, is carried there beside them too.  vendor_dlkm itself is
-# deliberately not a source any more: nothing is loaded from that
-# partition.  The kernel's own modules are in system_dlkm, which this
-# build keeps at the top of the partition rather than under a `flatten`
-# folder of it.
-sources = ["skyward_wlan", "vendor_boot", "vendor", "system_dlkm"]
+# vendor_dlkm, is carried there beside them too.  The recovered boot's
+# /lib/modules (vendor_boot) is the only other source the loaded modules
+# need; vendor_dlkm, vendor and system_dlkm are deliberately not sources
+# any more: nothing is loaded from those partitions.
+sources = ["skyward_wlan", "vendor_boot"]
 
 # The touchscreen is Synaptics' S3910 over SPI, bound to OPPO's HBP driver
 # (`synaptics,tcm-spi-hbp`) the device tree enables: its driver takes the

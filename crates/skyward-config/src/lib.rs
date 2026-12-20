@@ -1200,6 +1200,7 @@ mod tests {
         assert_eq!(cfg.display.diagonal, Some(6.78));
         assert_eq!(cfg.modules.load, ["synaptics_tcm2", "qcom-hv-haptics", "nxp-nci"], "the last brings the node the secure element service waits for");
         assert_eq!(cfg.modules.sources[0], "skyward_wlan", "the WLAN driver and its dependencies come from the ramdisk first");
+        assert_eq!(cfg.modules.sources, ["skyward_wlan", "vendor_boot"], "only the ramdisk and vendor_boot's /lib/modules are module sources");
         assert!(!cfg.modules.sources.iter().any(|s| s == "vendor_dlkm"), "nxp-nci is carried in the ramdisk, so nothing is loaded from vendor_dlkm");
         assert_eq!((cfg.owners[0].user.as_str(), cfg.owners[0].group.as_str(), cfg.owners[0].mode), ("nfc", "nfc", 0o660));
         assert_eq!(cfg.owners[0].paths, ["/dev/nq-nci"]);
