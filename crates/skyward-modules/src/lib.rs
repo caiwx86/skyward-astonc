@@ -31,6 +31,11 @@ pub fn source_dir(source: &str) -> Result<PathBuf> {
 /// Returns the files loaded, dependencies first.
 pub fn load(dirs: &[PathBuf], names: &[String]) -> Result<Vec<PathBuf>> {
     let mut loaded = Vec::new();
+    // A dependency already loaded for an earlier requested module is not
+    // loaded again from another source: in particular, the haptic closure
+    // must not re-read the touch dependencies that came from the ramdisk
+    // through the vendor_boot copy of modules.dep.
+    let mut already = BTreeSet::new();
     for name in names {
         let file = format!("{name}.ko");
         let dir = dirs
@@ -39,6 +44,9 @@ pub fn load(dirs: &[PathBuf], names: &[String]) -> Result<Vec<PathBuf>> {
             .ok_or_else(|| anyhow!("{file} is in none of {dirs:?}"))?;
         let graph = parse_dep(dir)?;
         for m in graph.load_order(std::slice::from_ref(&file)) {
+            if !already.insert(m.clone()) {
+                continue;
+            }
             let path = match graph.resolve_path(&m) {
                 Some(path) => path,
                 None => dirs
