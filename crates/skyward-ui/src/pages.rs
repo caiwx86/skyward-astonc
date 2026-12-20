@@ -1115,8 +1115,15 @@ pub fn kernelsu(cx: &Ctx) -> Frame {
         })
         .collect();
     let statuses: Vec<&'static str> = s.kernelsu_slots.iter().map(|slot| kernelsu_status(l, slot.status)).collect();
-    let installed_label = format!("  {}", l.pick(texts::install::KERNELSU_INSTALLED));
-    let pending_label = format!("  {}", l.pick(texts::install::KERNELSU_PENDING));
+    // Each label and its version value share a full-line title: a trailing
+    // value only gets the room left beside the label and wraps the KMI onto
+    // a second line, which makes 已安装 and 待安装 look different.
+    let installed_lines: Vec<String> = (0..s.kernelsu_slots.len())
+        .map(|k| format!("  {}：{}", l.pick(texts::install::KERNELSU_INSTALLED), installed_values[k]))
+        .collect();
+    let pending_lines: Vec<String> = (0..s.kernelsu_slots.len())
+        .map(|k| format!("  {}：{}", l.pick(texts::install::KERNELSU_PENDING), pending_values[k]))
+        .collect();
     let mut version_rows: Vec<Row> = Vec::new();
     for k in 0..s.kernelsu_slots.len() {
         let mut head = Row::new(&names[k]).trail(Trail::Text(statuses[k]));
@@ -1126,8 +1133,8 @@ pub fn kernelsu(cx: &Ctx) -> Frame {
             _ => {}
         }
         version_rows.push(head);
-        version_rows.push(Row::new(&installed_label).trail(Trail::Text(&installed_values[k])));
-        version_rows.push(Row::new(&pending_label).trail(Trail::Text(&pending_values[k])));
+        version_rows.push(Row::new(&installed_lines[k]));
+        version_rows.push(Row::new(&pending_lines[k]));
     }
     let versions = widgets::list(&mut c, t, f, y, &version_rows);
     let y = widgets::footnote(&mut c, t, f, versions.bottom, l.pick(texts::install::KERNELSU_VERSION_NOTE));
