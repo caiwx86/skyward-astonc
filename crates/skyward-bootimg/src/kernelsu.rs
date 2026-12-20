@@ -49,6 +49,16 @@ pub fn is_patched(image: &[u8]) -> bool {
     rd.find(MODULE).is_some()
 }
 
+/// The KernelSU module an `init_boot` image already carries, if any. A
+/// patch writes the module into the ramdisk, so its bytes tell both that
+/// the slot is patched and which KernelSU build went in. Unreadable images
+/// answer `None`, as they do for [`is_patched`].
+pub fn module_bytes(image: &[u8]) -> Option<Vec<u8>> {
+    let boot = BootImage::parse(image).ok()?;
+    let rd = Ramdisk::decode(&boot.ramdisk).ok()?;
+    rd.find(MODULE).map(|entry| entry.data.clone())
+}
+
 /// Patch `image`, an `init_boot` image, with KernelSU's LKM and return the
 /// new image. The patch is idempotent: an image already carrying the module
 /// is returned with its options refreshed and nothing else changed.
@@ -163,6 +173,13 @@ mod tests {
         assert!(config.contains("bundled=1"));
         assert!(config.contains("block_modules="));
         assert!(config.contains("oplus_secure_guard"));
+    }
+
+    #[test]
+    fn the_module_can_be_read_back_from_a_patched_image() {
+        let patched = patch(&stock(), &resources()).unwrap();
+        assert_eq!(module_bytes(&patched).as_deref(), Some(b"kernelsu.ko".as_slice()));
+        assert_eq!(module_bytes(&stock()), None);
     }
 
     #[test]

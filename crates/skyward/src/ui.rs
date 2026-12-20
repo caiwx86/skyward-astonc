@@ -2455,9 +2455,13 @@ impl Pages<'_> {
     /// What the KernelSU patcher told: the patch went in or why it did not.
     /// The message is shown on the page and kept in the kernel log.
     fn kernelsu_told(&mut self, now: u64) -> Result<()> {
-        let Some(patcher) = &self.kernelsu_patcher else { return Ok(()) };
+        let events = match &self.kernelsu_patcher {
+            Some(patcher) => patcher.events(),
+            None => return Ok(()),
+        };
         let lang = self.app.state.lang;
-        for ev in patcher.events() {
+        let mut patched = false;
+        for ev in events {
             match ev {
                 kernelsu::Event::Started => {
                     skyward_sys::kmsg("kernelsu: patching init_boot")?;
@@ -2469,14 +2473,21 @@ impl Pages<'_> {
                         applied.partition.display(), applied.kmi, applied.was_patched, applied.manager.display()
                     ))?;
                     self.app.report(skyward_ui::fmt::kernelsu_done(lang), now);
-
+                    patched = true;
                 }
                 kernelsu::Event::Failed(why) => {
                     skyward_sys::kmsg(&format!("kernelsu: patch failed: {why}"))?;
                     self.app.report(&skyward_ui::fmt::kernelsu_failed(lang, &why), now);
-
                 }
+                kernelsu::Event::Inspected(slots) => self.app.set_kernelsu_slots(slots),
             }
+        }
+        // A patch just changed one slot's init_boot; read both again so the
+        // version rows show the KernelSU that is now there.
+        if patched
+            && let Some(patcher) = &self.kernelsu_patcher
+        {
+            patcher.inspect(self.app.state.kernelsu_kmi.clone());
         }
         Ok(())
     }
@@ -3241,6 +3252,11 @@ impl Pages<'_> {
                 // The page only appears where the patcher was started, so
                 // this cannot be asked for on a phone without the resources.
                 self.manual_kernelsu(slot, kmi)?;
+            }
+            Effect::InspectKernelSu => {
+                if let Some(patcher) = &self.kernelsu_patcher {
+                    patcher.inspect(self.app.state.kernelsu_kmi.clone());
+                }
             }
             Effect::InstallFile(place, path) => {
                 if self.may_install(now)? {

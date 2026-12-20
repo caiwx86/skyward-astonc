@@ -49,6 +49,7 @@ mod filesystem;
 mod frame;
 mod input;
 mod install;
+mod kernelsu;
 mod keys;
 mod manager;
 mod modules;
@@ -80,6 +81,7 @@ pub use entry::*;
 pub use filesystem::*;
 pub use frame::*;
 pub use install::*;
+pub use kernelsu::*;
 pub use manager::*;
 pub use modules::*;
 pub use mount::*;
@@ -597,6 +599,9 @@ pub enum Effect {
     /// Patch this slot's init_boot with the bundled KernelSU LKM. `kmi` is
     /// the kernel version whose module to use, or none to detect it.
     PatchKernelSu { slot: Slot, kmi: Option<String> },
+    /// Read the two slots' KernelSU versions again, after the chosen
+    /// kernel version changed.
+    InspectKernelSu,
     /// Start installing the file at this path from the top of a place,
     /// telling how it goes as [`Effect::Sideload`] does.
     InstallFile(Place, String),

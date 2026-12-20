@@ -247,7 +247,9 @@ impl App {
                     0 => None,
                     k => self.state.kernelsu_kmis.get(k - 1).cloned(),
                 };
-                self.refresh();
+                // The pending version belongs to the module for this KMI,
+                // so the version rows must follow the choice too.
+                return vec![Effect::InspectKernelSu];
             }
             Action::FlashPartition(k) => {
                 if let Install::Choosing(choice) = &mut self.state.install
@@ -1227,6 +1229,15 @@ mod tests {
         assert_eq!(app.state.search, "Ab1| ");
         tap(&mut app, &f, &i, Action::Type(Cap::Show(Layer::Letters)));
         assert_eq!(app.state.layer, Layer::Letters);
+    }
+
+    #[test]
+    fn a_kmi_choice_asks_for_the_version_rows_to_be_read_again() {
+        let mut app = App::new(Screen::KernelSu, W, H, PPD);
+        app.state.kernelsu_kmis = vec!["android13-5.15".into(), "android15-6.6".into()];
+        let effects = app.act(Action::KernelSuKmi(1), 0);
+        assert_eq!(app.state.kernelsu_kmi.as_deref(), Some("android13-5.15"));
+        assert!(effects.contains(&Effect::InspectKernelSu), "{effects:?}");
     }
 
     #[test]

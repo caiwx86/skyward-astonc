@@ -16,6 +16,48 @@ pub enum Missing {
     Details,
 }
 
+/// How a slot's KernelSU compares with the one this recovery carries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KernelSuStatus {
+    /// The runtime has not read this slot yet.
+    Reading,
+    /// The slot's `init_boot` has no KernelSU module.
+    NotPatched,
+    /// The module is the one this recovery would write.
+    UpToDate,
+    /// The slot is patched, but this recovery carries a newer module.
+    Update,
+    /// The slot is patched with a different KernelSU build.
+    Different,
+    /// No bundled module fits this slot's kernel.
+    NoModule,
+    /// The slot's partitions could not be read.
+    Unreadable,
+}
+
+/// What the KernelSU page shows for one slot: what is there now, and what
+/// patching that slot would write.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KernelSuSlot {
+    pub slot: Slot,
+    /// KernelSU version in the slot's ramdisk, where it is patched.
+    pub installed: Option<String>,
+    /// KMI of the system this slot starts.
+    pub installed_kmi: Option<String>,
+    /// KernelSU version of the module that would be written here.
+    pub pending: Option<String>,
+    /// KMI of that module, detected or picked by hand.
+    pub pending_kmi: Option<String>,
+    pub status: KernelSuStatus,
+}
+
+impl KernelSuSlot {
+    /// The row shown before the runtime has read the partitions.
+    pub fn waiting(slot: Slot) -> Self {
+        Self { slot, installed: None, installed_kmi: None, pending: None, pending_kmi: None, status: KernelSuStatus::Reading }
+    }
+}
+
 /// Choices the pages show and the user changes, and where installing
 /// stands.
 #[derive(Clone, Debug, PartialEq)]
@@ -115,6 +157,8 @@ pub struct State {
     pub kernelsu_kmis: Vec<String>,
     /// The KMI the page picked by hand; none leaves it to be detected.
     pub kernelsu_kmi: Option<String>,
+    /// What each slot has installed and what patching it would write.
+    pub kernelsu_slots: [KernelSuSlot; 2],
     /// How Skyward went back into the recovery partitions the install
     /// wrote over, where it did.
     pub reflash: Option<Reflash>,
@@ -364,6 +408,7 @@ impl Default for State {
             kernelsu_zip: false,
             kernelsu_kmis: Vec::new(),
             kernelsu_kmi: None,
+            kernelsu_slots: [KernelSuSlot::waiting(Slot::A), KernelSuSlot::waiting(Slot::B)],
             reflash: None,
             mounts: Ok(Vec::new()),
             mount_failure: None,

@@ -3,8 +3,9 @@
 //! laying the manager out never holds the UI's loop.
 
 use anyhow::{Context, Result, bail};
-use skyward_kernelsu::{Assets, Module};
+use skyward_kernelsu::{Assets, Installed, Module};
 use skyward_sys::worker::Worker;
+use skyward_ui::app::{KernelSuSlot, KernelSuStatus};
 use std::os::fd::RawFd;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -18,6 +19,10 @@ pub enum Task {
     /// `kmi` is the kernel version whose module to use, or none to read it
     /// off the slot's boot kernel.
     Patch { slot: skyward_vab::Slot, adb: PathBuf, kmi: Option<String> },
+    /// Read what each slot has installed and what this recovery would
+    /// write there, without changing either partition. `picked` is the
+    /// KMI chosen by hand on the page, where there is one.
+    Inspect { picked: Option<String> },
 }
 
 /// What the patcher tells the screen.
@@ -29,6 +34,8 @@ pub enum Event {
     Done(skyward_kernelsu::Applied),
     /// The patch did not go in, and why.
     Failed(String),
+    /// The two slots' installed and pending KernelSU versions.
+    Inspected([KernelSuSlot; 2]),
 }
 
 /// Where the resources the recovery carries sit in its ramdisk.
@@ -55,15 +62,22 @@ impl Patcher {
         let (tasks, todo) = mpsc::channel::<Task>();
         let busy = Arc::new(AtomicBool::new(false));
         let running = Arc::clone(&busy);
+        // Fill the page's version rows before it is ever opened. The read
+        // runs on the same thread as a patch, so it never holds the UI.
+        let _ = tasks.send(Task::Inspect { picked: None });
         let worker = Worker::start("kernelsu", move |tell| {
             while let Ok(task) = todo.recv() {
-                let _ = tell.tell(Event::Started);
-                let result = match task {
-                    Task::Patch { slot, adb, kmi } => patch(&by_name, &resources, slot, &adb, kmi),
-                };
-                let event = match result {
-                    Ok(applied) => Event::Done(applied),
-                    Err(e) => Event::Failed(format!("{e:#}")),
+                let event = match task {
+                    Task::Patch { slot, adb, kmi } => {
+                        let _ = tell.tell(Event::Started);
+                        match patch(&by_name, &resources, slot, &adb, kmi) {
+                            Ok(applied) => Event::Done(applied),
+                            Err(e) => Event::Failed(format!("{e:#}")),
+                        }
+                    }
+                    // Reading the versions is quiet: it must not say a
+                    // patch is under way when the page is only opening.
+                    Task::Inspect { picked } => Event::Inspected(inspect(&by_name, &resources, picked.as_deref())),
                 };
                 let told = tell.tell(event);
                 running.store(false, Ordering::Release);
@@ -80,6 +94,13 @@ impl Patcher {
         if self.tasks.send(task).is_err() {
             self.busy.store(false, Ordering::Release);
         }
+    }
+
+    /// Ask for the version rows to be read again, after a patch has
+    /// changed one of them. This does not make the page think a patch is
+    /// running.
+    pub fn inspect(&self, picked: Option<String>) {
+        let _ = self.tasks.send(Task::Inspect { picked });
     }
 
     /// Whether a patch is under way, which keeps the screen from sleeping
@@ -145,6 +166,54 @@ fn patch(by_name: &Path, resources: &Resources, slot: skyward_vab::Slot, adb: &P
         let _ = skyward_sys::kmsg(&format!("kernelsu: {} is left writable: {e:#}", partition.display()));
     }
     outcome
+}
+
+/// Read both slots' `init_boot` and `boot` partitions and compare what is
+/// there with the module this recovery would write. A read failure is
+/// shown as unreadable rather than as an unpatched slot, so the page never
+/// claims a slot is safe when it could not look.
+fn inspect(by_name: &Path, resources: &Resources, picked: Option<&str>) -> [KernelSuSlot; 2] {
+    let mut rows = [KernelSuSlot::waiting(skyward_vab::Slot::A), KernelSuSlot::waiting(skyward_vab::Slot::B)];
+    for (row, slot) in rows.iter_mut().zip([skyward_vab::Slot::A, skyward_vab::Slot::B]) {
+        let installed = skyward_kernelsu::installed(by_name, slot.letter());
+        match installed {
+            Ok(Installed { version, kmi }) => {
+                row.installed = version;
+                row.installed_kmi = kmi;
+            }
+            Err(e) => {
+                let _ = skyward_sys::kmsg(&format!("kernelsu: cannot read slot {} for the version row: {e:#}", slot.letter()));
+                row.status = KernelSuStatus::Unreadable;
+            }
+        }
+
+        let candidates: Vec<String> = match picked {
+            Some(kmi) => vec![kmi.to_string()],
+            None => detect_kmis(by_name, slot),
+        };
+        let pending = candidates.iter().find_map(|kmi| {
+            resources
+                .modules
+                .iter()
+                .find(|(name, _)| name == kmi)
+                .map(|(name, path)| (name.clone(), path.clone()))
+        });
+        if let Some((kmi, path)) = pending {
+            row.pending_kmi = Some(kmi);
+            row.pending = std::fs::read(&path).ok().and_then(|bytes| skyward_kernelsu::version(&bytes));
+        }
+
+        if row.status != KernelSuStatus::Unreadable {
+            row.status = match (&row.installed, &row.pending) {
+                (_, None) => KernelSuStatus::NoModule,
+                (None, Some(_)) => KernelSuStatus::NotPatched,
+                (Some(have), Some(will)) if have == will && row.installed_kmi == row.pending_kmi => KernelSuStatus::UpToDate,
+                (Some(have), Some(will)) if have == will => KernelSuStatus::Different,
+                (Some(_), Some(_)) => KernelSuStatus::Update,
+            };
+        }
+    }
+    rows
 }
 
 /// The KMIs the slot's boot kernel and the recovery's own kernel name, in

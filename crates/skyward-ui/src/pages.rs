@@ -1,7 +1,7 @@
 use crate::app::{
     Action, BackupAt, BackupEnd, BackupField, BackupJob, Check, ClashChoice, Confirm, Damage, Data, Dock, DownloadEnd, EraseStop, Field, FileKind,
     FileOp, FileTask, Fold, Folder, Frame, FsAction, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, Keep, Keys, LeftOut, LeftOutWhy, Log,
-    Menu, Missing, ModuleStage, NetField, Part, Pick, Place, Region, Rows,
+    KernelSuStatus, Menu, Missing, ModuleStage, NetField, Part, Pick, Place, Region, Rows,
     Screen, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, Switch, SystemsWork, Target, UsbDrive, UsbLink, Wanted, Wipe,
     ADDABLE, BACKUP_PARTS, DATA_PART, DATA_PARTITION, DOWNLOADS, FASTBOOT_CHOICES, LOGS, MEDIA_PART, SCREEN_OFF, TARGETS, TIME_ZONES, UTC, WIPES, installs, listed, slider_place, starting,
 };
@@ -1041,6 +1041,28 @@ pub fn install(cx: &Ctx) -> Frame {
     Frame::new(t, fit(c, t, downgrade.bottom), out, l.pick(texts::page::INSTALL), top)
 }
 
+/// The short word a slot's KernelSU comparison wears at the row's end.
+fn kernelsu_status(l: Lang, status: KernelSuStatus) -> &'static str {
+    use texts::install::*;
+    l.pick(match status {
+        KernelSuStatus::Reading => KERNELSU_READING,
+        KernelSuStatus::NotPatched => KERNELSU_NOT_PATCHED,
+        KernelSuStatus::UpToDate => KERNELSU_UP_TO_DATE,
+        KernelSuStatus::Update => KERNELSU_UPDATE_AVAILABLE,
+        KernelSuStatus::Different => KERNELSU_OTHER_VERSION,
+        KernelSuStatus::NoModule => KERNELSU_NO_MODULE,
+        KernelSuStatus::Unreadable => KERNELSU_UNREADABLE,
+    })
+}
+
+/// A version with the KMI it was built for, where that is known.
+fn kernelsu_version(version: &str, kmi: Option<&str>) -> String {
+    match kmi {
+        Some(kmi) => format!("{version} ({kmi})"),
+        None => version.to_string(),
+    }
+}
+
 /// The KernelSU page: which slot's init_boot to patch, and which kernel
 /// version's LKM to put in it. The version is detected by default; the
 /// list lets the user pick one for a system whose kernel says no KMI.
@@ -1064,6 +1086,50 @@ pub fn kernelsu(cx: &Ctx) -> Frame {
     let list = widgets::list(&mut c, t, f, y, &rows);
     out.extend(hits(&list.rows, &slots.map(Action::PatchKernelSu)));
     let y = widgets::footnote(&mut c, t, f, list.bottom, l.pick(texts::install::KERNELSU_SLOT_NOTE));
+    // What each slot already carries beside what patching it would write:
+    // the module in init_boot names the build, so the two can be compared
+    // without booting either system.
+    let y = widgets::section(&mut c, t, f, y, l.pick(texts::install::KERNELSU_VERSIONS));
+    let names: Vec<String> = s
+        .kernelsu_slots
+        .iter()
+        .map(|slot| texts::slot::named(l, slot.slot.letter()))
+        .collect();
+    let subs: Vec<String> = s
+        .kernelsu_slots
+        .iter()
+        .map(|slot| {
+            let installed = match &slot.installed {
+                Some(v) => kernelsu_version(v, slot.installed_kmi.as_deref()),
+                None => l.pick(texts::install::KERNELSU_NOT_PATCHED).to_string(),
+            };
+            let pending = match &slot.pending {
+                Some(v) => kernelsu_version(v, slot.pending_kmi.as_deref()),
+                None => l.pick(texts::install::KERNELSU_NO_MODULE).to_string(),
+            };
+            format!(
+                "{}: {}\n{}: {}",
+                l.pick(texts::install::KERNELSU_INSTALLED),
+                installed,
+                l.pick(texts::install::KERNELSU_PENDING),
+                pending
+            )
+        })
+        .collect();
+    let statuses: Vec<&'static str> = s.kernelsu_slots.iter().map(|slot| kernelsu_status(l, slot.status)).collect();
+    let version_rows: Vec<Row> = (0..s.kernelsu_slots.len())
+        .map(|k| {
+            let mut row = Row::new(&names[k]).subtitle(&subs[k]).trail(Trail::Text(statuses[k]));
+            match s.kernelsu_slots[k].status {
+                KernelSuStatus::Update => row = row.tint(t.pal.accent),
+                KernelSuStatus::Unreadable => row = row.tint(t.pal.danger),
+                _ => {}
+            }
+            row
+        })
+        .collect();
+    let versions = widgets::list(&mut c, t, f, y, &version_rows);
+    let y = widgets::footnote(&mut c, t, f, versions.bottom, l.pick(texts::install::KERNELSU_VERSION_NOTE));
     let y = widgets::section(&mut c, t, f, y, l.pick(texts::install::KERNELSU_KMIS));
     let mut kmis = vec![l.pick(texts::install::KERNELSU_AUTO_KMI).to_string()];
     kmis.extend(s.kernelsu_kmis.iter().cloned());

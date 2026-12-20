@@ -7,7 +7,7 @@
 //! out under `/data/adb`. Every path is an argument, so the whole thing is
 //! tested against a temporary directory rather than a phone.
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use flate2::read::GzDecoder;
 use skyward_bootimg::{BootImage, kernelsu};
 use std::fs::{self, OpenOptions};
@@ -61,6 +61,19 @@ pub struct Applied {
     pub kmi: String,
     /// Whether the image already carried the module before this patch.
     pub was_patched: bool,
+}
+
+/// What a slot's `init_boot` already carries, for the page that compares
+/// the installed KernelSU with the one this recovery would write.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Installed {
+    /// The KernelSU version named by the module in the ramdisk, such as
+    /// `v4.1.0-07ca95c7@BakaSU`; `None` where the slot is not patched or
+    /// the module names no version.
+    pub version: Option<String>,
+    /// The KMI of the system that slot starts, where its `boot` can be
+    /// read.
+    pub kmi: Option<String>,
 }
 
 /// Patch the `init_boot` partition named by `partition` with the module
@@ -121,6 +134,43 @@ pub fn apply(partition: &Path, adb: &Path, assets: &Assets<'_>, kmi: &str) -> Re
 pub fn kmi_from_boot(image: &[u8]) -> Option<String> {
     let boot = BootImage::parse(image).ok()?;
     banner_kmi(&boot.kernel)
+}
+
+/// The KernelSU version a module names in its `version_full` string, such
+/// as `v4.1.0-07ca95c7@BakaSU` or `v4.2.0-rc3-07ca95c7@BakaSU`. The
+/// module is a short text among much binary; look around the `@BakaSU`
+/// suffix KernelSU writes rather than trying to parse the ELF.
+pub fn version(bytes: &[u8]) -> Option<String> {
+    const FAMILY: &[u8] = b"@BakaSU";
+    let at = bytes.windows(FAMILY.len()).position(|w| w == FAMILY)?;
+    let from = at.saturating_sub(48);
+    let text = String::from_utf8_lossy(&bytes[from..at + FAMILY.len()]);
+    let begin = text
+        .char_indices()
+        .filter(|(i, c)| *c == 'v' && text[*i + 1..].chars().next().is_some_and(|c| c.is_ascii_digit()))
+        .map(|(i, _)| i)
+        .next_back()?;
+    let found = &text[begin..];
+    let ok = found.len() <= 48
+        && found.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '@'));
+    ok.then(|| found.to_string())
+}
+
+/// What KernelSU a slot's `init_boot` has, and which system that slot
+/// starts. A slot that is not patched answers with no version; a block
+/// device that cannot be read is an error for the caller to say so.
+pub fn installed(by_name: &Path, slot: char) -> Result<Installed> {
+    let suffix = match slot {
+        'A' => "_a",
+        'B' => "_b",
+        other => bail!("no such slot: {other}"),
+    };
+    let init = by_name.join(format!("{INIT_BOOT}{suffix}"));
+    let image = fs::read(&init).with_context(|| format!("read {}", init.display()))?;
+    let module_version = kernelsu::module_bytes(&image).and_then(|m| version(&m));
+    let boot = by_name.join(format!("boot{suffix}"));
+    let kmi = fs::read(&boot).ok().and_then(|image| kmi_from_boot(&image));
+    Ok(Installed { version: module_version, kmi })
 }
 
 /// The KMI a `Linux version ...` line names, such as `/proc/version`
@@ -235,6 +285,18 @@ mod tests {
         BootImage { header, kernel: kernel.to_vec(), ramdisk: rd }.to_bytes().unwrap()
     }
 
+    fn image_with_ramdisk(rd: &Ramdisk) -> Vec<u8> {
+        let packed = lz4_legacy(&rd.archive().unwrap());
+        let header = HeaderV3 {
+            kernel_size: 0,
+            ramdisk_size: packed.len() as u32,
+            osversionpatch: OsVersionPatch(0),
+            cmdline: Box::new([0; 1536]),
+            v4_signature_size: Some(0),
+        };
+        BootImage { header, kernel: Vec::new(), ramdisk: packed }.to_bytes().unwrap()
+    }
+
     fn modules() -> Vec<Module<'static>> {
         vec![Module { kmi: "android13-5.15", bytes: b"module-5.15" }, Module { kmi: "android14-6.1", bytes: b"module-6.1" }]
     }
@@ -327,5 +389,35 @@ mod tests {
         let assets = Assets { init: b"ksuinit", modules: &modules, daemon: b"DAEMON", manager: b"APK" };
         assert!(apply(&part, &adb, &assets, "android15-6.6").is_err());
         assert_eq!(fs::read(&part).unwrap(), stored, "the partition is untouched");
+    }
+
+    #[test]
+    fn a_module_names_its_kernelsu_version() {
+        let bytes = b"\x00\x01noise version_full=v4.1.0-07ca95c7@BakaSU\0tail";
+        assert_eq!(version(bytes).as_deref(), Some("v4.1.0-07ca95c7@BakaSU"));
+        let rc = b"version_full v4.2.0-rc3-07ca95c7@BakaSU\0";
+        assert_eq!(version(rc).as_deref(), Some("v4.2.0-rc3-07ca95c7@BakaSU"));
+        assert_eq!(version(b"some other module"), None);
+    }
+
+    #[test]
+    fn an_installed_slot_is_read_from_its_own_partitions() {
+        let dir = tempfile::tempdir().unwrap();
+        let by_name = dir.path();
+        let module = b"version_full=v4.1.0-07ca95c7@BakaSU\0";
+        let mut rd = Ramdisk { entries: Vec::new() };
+        rd.add("init", 0o755, b"ksuinit".to_vec()).unwrap();
+        rd.add("kernelsu.ko", 0o644, module.to_vec()).unwrap();
+        let mut init_boot = image_with_ramdisk(&rd);
+        init_boot.resize(init_boot.len() + 4096, 0);
+        fs::write(by_name.join("init_boot_a"), &init_boot).unwrap();
+        fs::write(by_name.join("init_boot_b"), image()).unwrap();
+        fs::write(by_name.join("boot_a"), boot_image(b"Linux version 5.15.197-android13-8-o-1 (a@b)")).unwrap();
+        fs::write(by_name.join("boot_b"), boot_image(b"Linux version 6.6.30-android15-4-gabcdef (a@b)")).unwrap();
+        assert_eq!(
+            installed(by_name, 'A').unwrap(),
+            Installed { version: Some("v4.1.0-07ca95c7@BakaSU".into()), kmi: Some("android13-5.15".into()) }
+        );
+        assert_eq!(installed(by_name, 'B').unwrap(), Installed { version: None, kmi: Some("android15-6.6".into()) });
     }
 }
