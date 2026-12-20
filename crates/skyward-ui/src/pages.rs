@@ -1055,14 +1055,6 @@ fn kernelsu_status(l: Lang, status: KernelSuStatus) -> &'static str {
     })
 }
 
-/// A version with the KMI it was built for, where that is known.
-fn kernelsu_version(version: &str, kmi: Option<&str>) -> String {
-    match kmi {
-        Some(kmi) => format!("{version} ({kmi})"),
-        None => version.to_string(),
-    }
-}
-
 /// The KernelSU page: which slot's init_boot to patch, and which kernel
 /// version's LKM to put in it. The version is detected by default; the
 /// list lets the user pick one for a system whose kernel says no KMI.
@@ -1102,7 +1094,7 @@ pub fn kernelsu(cx: &Ctx) -> Frame {
         .kernelsu_slots
         .iter()
         .map(|slot| match &slot.installed {
-            Some(v) => kernelsu_version(v, slot.installed_kmi.as_deref()),
+            Some(v) => v.clone(),
             None => l.pick(texts::install::KERNELSU_NOT_PATCHED).to_string(),
         })
         .collect();
@@ -1110,14 +1102,27 @@ pub fn kernelsu(cx: &Ctx) -> Frame {
         .kernelsu_slots
         .iter()
         .map(|slot| match &slot.pending {
-            Some(v) => kernelsu_version(v, slot.pending_kmi.as_deref()),
+            Some(v) => v.clone(),
             None => l.pick(texts::install::KERNELSU_NO_MODULE).to_string(),
         })
         .collect();
+    let kmi_texts: Vec<String> = s
+        .kernelsu_slots
+        .iter()
+        .map(|slot| match (&slot.installed_kmi, &slot.pending_kmi) {
+            (Some(have), Some(will)) if have != will => format!("KMI {have} → {will}"),
+            (_, Some(will)) => format!("KMI {will}"),
+            (Some(have), None) => format!("KMI {have}"),
+            (None, None) => String::new(),
+        })
+        .collect();
     let statuses: Vec<&'static str> = s.kernelsu_slots.iter().map(|slot| kernelsu_status(l, slot.status)).collect();
-    // Each label and its version value share a full-line title: a trailing
-    // value only gets the room left beside the label and wraps the KMI onto
-    // a second line, which makes 已安装 and 待安装 look different.
+    // Each label and its version value share a full-line title.  A trailing
+    // value only gets the room left beside the label, and its KMI suffix
+    // used to be wrapped onto a second line, making 已安装 and 待安装 look
+    // unaligned.  The KMI sits under the slot name instead, so both lines
+    // fit on one line here.  No trail: a row without one would draw an
+    // arrow as if it opened something.
     let installed_lines: Vec<String> = (0..s.kernelsu_slots.len())
         .map(|k| format!("  {}：{}", l.pick(texts::install::KERNELSU_INSTALLED), installed_values[k]))
         .collect();
@@ -1127,14 +1132,17 @@ pub fn kernelsu(cx: &Ctx) -> Frame {
     let mut version_rows: Vec<Row> = Vec::new();
     for k in 0..s.kernelsu_slots.len() {
         let mut head = Row::new(&names[k]).trail(Trail::Text(statuses[k]));
+        if !kmi_texts[k].is_empty() {
+            head = head.subtitle(&kmi_texts[k]);
+        }
         match s.kernelsu_slots[k].status {
             KernelSuStatus::Update => head = head.tint(t.pal.accent),
             KernelSuStatus::Unreadable => head = head.tint(t.pal.danger),
             _ => {}
         }
         version_rows.push(head);
-        version_rows.push(Row::new(&installed_lines[k]));
-        version_rows.push(Row::new(&pending_lines[k]));
+        version_rows.push(Row::new(&installed_lines[k]).trail(Trail::None));
+        version_rows.push(Row::new(&pending_lines[k]).trail(Trail::None));
     }
     let versions = widgets::list(&mut c, t, f, y, &version_rows);
     let y = widgets::footnote(&mut c, t, f, versions.bottom, l.pick(texts::install::KERNELSU_VERSION_NOTE));
